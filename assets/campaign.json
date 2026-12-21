@@ -14,7 +14,66 @@
     "rank": {
       "turns": 12,
       "losses": 3
-    }
+    },
+    "events": [
+      {
+        "name": "荊州糧道",
+        "text": "守住交通要地，補給隊送來糧草。",
+        "trigger": {
+          "type": "round",
+          "round": 3
+        },
+        "reward": {
+          "funds": 40,
+          "food": 30
+        }
+      },
+      {
+        "name": "前線增援",
+        "text": "指定據點已控制，前線獲發補給。",
+        "trigger": {
+          "type": "control",
+          "sites": [
+            106,
+            252
+          ]
+        },
+        "reward": {
+          "funds": 60,
+          "food": 20
+        }
+      }
+    ],
+    "missions": [
+      {
+        "name": "城池補給",
+        "text": "先行控制指定城池，取得軍費。",
+        "condition": {
+          "type": "control",
+          "sites": [
+            106
+          ]
+        },
+        "deadline": 8,
+        "reward": {
+          "funds": 80,
+          "food": 40
+        }
+      },
+      {
+        "name": "整軍待戰",
+        "text": "在指定回合結束前保持蜀軍零退場。",
+        "condition": {
+          "type": "no_losses",
+          "round": 5
+        },
+        "deadline": 5,
+        "reward": {
+          "funds": 50,
+          "food": 25
+        }
+      }
+    ]
   },
   {
     "name": "赤壁北岸",
@@ -148,7 +207,66 @@
     "rank": {
       "turns": 15,
       "losses": 4
-    }
+    },
+    "events": [
+      {
+        "name": "北岸援軍",
+        "text": "渡口傳來消息，後方補給抵達。",
+        "trigger": {
+          "type": "round",
+          "round": 3
+        },
+        "reward": {
+          "funds": 40,
+          "food": 30
+        }
+      },
+      {
+        "name": "前線增援",
+        "text": "指定據點已控制，前線獲發補給。",
+        "trigger": {
+          "type": "control",
+          "sites": [
+            81,
+            110
+          ]
+        },
+        "reward": {
+          "funds": 60,
+          "food": 20
+        }
+      }
+    ],
+    "missions": [
+      {
+        "name": "搶佔渡口",
+        "text": "在期限內控制指定城池。",
+        "condition": {
+          "type": "control",
+          "sites": [
+            245
+          ]
+        },
+        "deadline": 10,
+        "reward": {
+          "funds": 80,
+          "food": 40
+        }
+      },
+      {
+        "name": "整軍待戰",
+        "text": "在指定回合結束前保持蜀軍零退場。",
+        "condition": {
+          "type": "no_losses",
+          "round": 5
+        },
+        "deadline": 5,
+        "reward": {
+          "funds": 50,
+          "food": 25
+        }
+      }
+    ]
   },
   {
     "name": "定軍山道",
@@ -327,6 +445,65 @@
     "rank": {
       "turns": 18,
       "losses": 5
-    }
+    },
+    "events": [
+      {
+        "name": "山道補給",
+        "text": "山路補給隊抵達，軍中糧草增加。",
+        "trigger": {
+          "type": "round",
+          "round": 3
+        },
+        "reward": {
+          "funds": 40,
+          "food": 30
+        }
+      },
+      {
+        "name": "前線增援",
+        "text": "指定據點已控制，前線獲發補給。",
+        "trigger": {
+          "type": "control",
+          "sites": [
+            201,
+            183
+          ]
+        },
+        "reward": {
+          "funds": 60,
+          "food": 20
+        }
+      }
+    ],
+    "missions": [
+      {
+        "name": "山路前哨",
+        "text": "在期限內控制指定城池。",
+        "condition": {
+          "type": "control",
+          "sites": [
+            129
+          ]
+        },
+        "deadline": 12,
+        "reward": {
+          "funds": 80,
+          "food": 40
+        }
+      },
+      {
+        "name": "整軍待戰",
+        "text": "在指定回合結束前保持蜀軍零退場。",
+        "condition": {
+          "type": "no_losses",
+          "round": 5
+        },
+        "deadline": 5,
+        "reward": {
+          "funds": 50,
+          "food": 25
+        }
+      }
+    ]
   }
 ]

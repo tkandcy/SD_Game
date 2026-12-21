@@ -10,6 +10,10 @@ pub struct Scenario {
     pub epilogue: String,
     pub objective: Objective,
     pub rank: RankRules,
+    #[serde(default)]
+    pub events: Vec<Event>,
+    #[serde(default)]
+    pub missions: Vec<Mission>,
 }
 
 #[derive(Deserialize)]
@@ -18,6 +22,63 @@ pub enum Objective {
     Base,
     Control { sites: Vec<usize> },
     Hold { sites: Vec<usize>, rounds: u32 },
+}
+
+#[derive(Deserialize)]
+pub struct Reward {
+    pub funds: u32,
+    pub food: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Condition {
+    Round { round: u32 },
+    Control { sites: Vec<usize> },
+    NoLosses { round: u32 },
+}
+
+impl Condition {
+    pub fn hint(&self, width: usize) -> String {
+        match self {
+            Self::Round { round } => format!("第 {round} 回合結束"),
+            Self::Control { sites } => {
+                let points: Vec<_> = sites
+                    .iter()
+                    .map(|p| format!("({}, {})", p % width + 1, p / width + 1))
+                    .collect();
+                format!("控制 {}", points.join("、"))
+            }
+            Self::NoLosses { round } => format!("第 {round} 回合結束時蜀軍零退場"),
+        }
+    }
+
+    pub fn met(&self, round: u32, losses: u32, owner: &[Option<usize>]) -> bool {
+        match self {
+            Self::Round { round: target } => round >= *target,
+            Self::Control { sites } => {
+                !sites.is_empty() && sites.iter().all(|&p| owner.get(p) == Some(&Some(0)))
+            }
+            Self::NoLosses { round: target } => round >= *target && losses == 0,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Event {
+    pub name: String,
+    pub text: String,
+    pub trigger: Condition,
+    pub reward: Reward,
+}
+
+#[derive(Deserialize)]
+pub struct Mission {
+    pub name: String,
+    pub text: String,
+    pub condition: Condition,
+    pub deadline: u32,
+    pub reward: Reward,
 }
 
 #[derive(Deserialize)]

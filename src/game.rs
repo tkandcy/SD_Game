@@ -193,6 +193,10 @@ pub struct Game {
     pub losses: [u32; 2],
     pub best_ranks: Vec<u8>,
     result_recorded: bool,
+    pub event_rounds: Vec<u32>,
+    pub mission_state: Vec<i32>,
+    pub journal_open: bool,
+    pub journal_unread: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -212,6 +216,10 @@ struct SaveData {
     hold: [u32; 2],
     #[serde(default)]
     losses: [u32; 2],
+    #[serde(default)]
+    event_rounds: Vec<u32>,
+    #[serde(default)]
+    mission_state: Vec<i32>,
     version: u32,
     units: Vec<Unit>,
     owner: Vec<Option<usize>>,
@@ -312,6 +320,10 @@ impl Game {
             losses: [0; 2],
             best_ranks: vec![0; crate::campaign::scenarios().len()],
             result_recorded: false,
+            event_rounds: vec![0; crate::campaign::scenarios()[scenario].events.len()],
+            mission_state: vec![0; crate::campaign::scenarios()[scenario].missions.len()],
+            journal_open: false,
+            journal_unread: false,
         };
         for side in 0..2 {
             let base = game.data.bases[side];
@@ -356,6 +368,49 @@ impl Game {
             || self.unlocked > self.profile_saved
     }
 
+    fn resolve_campaign_content(&mut self) {
+        let scenario = &crate::campaign::scenarios()[self.scenario];
+        for (i, event) in scenario.events.iter().enumerate() {
+            if self.event_rounds[i] == 0
+                && event.trigger.met(self.round, self.losses[0], &self.owner)
+            {
+                self.event_rounds[i] = self.round;
+                self.funds[0] = self.funds[0].saturating_add(event.reward.funds);
+                self.food[0] = self.food[0].saturating_add(event.reward.food);
+                self.journal_unread = true;
+            }
+        }
+        for (i, mission) in scenario.missions.iter().enumerate() {
+            if self.mission_state[i] != 0 {
+                continue;
+            }
+            if self.round <= mission.deadline
+                && mission
+                    .condition
+                    .met(self.round, self.losses[0], &self.owner)
+            {
+                self.mission_state[i] = self.round as i32;
+                self.funds[0] = self.funds[0].saturating_add(mission.reward.funds);
+                self.food[0] = self.food[0].saturating_add(mission.reward.food);
+                self.journal_unread = true;
+            } else if self.round >= mission.deadline {
+                self.mission_state[i] = -1;
+                self.journal_unread = true;
+            }
+        }
+    }
+
+    pub fn open_journal(&mut self) {
+        if self.arena.is_none()
+            && self.menu.is_none()
+            && self.pending.is_none()
+            && !self.is_walking()
+        {
+            self.journal_open = true;
+            self.journal_unread = false;
+        }
+    }
+
     pub fn sync_campaign(&mut self) {
         if self.won == Some(0) {
             self.unlocked = self
@@ -363,6 +418,12 @@ impl Game {
                 .max((self.scenario + 1).min(crate::campaign::scenarios().len() - 1));
         }
         if (self.won.is_some() || self.drawn) && !self.result_recorded {
+            self.resolve_campaign_content();
+            for state in &mut self.mission_state {
+                if *state == 0 {
+                    *state = -2;
+                }
+            }
             self.result_recorded = true;
             if self.won == Some(0) {
                 self.best_ranks[self.scenario] = self.best_ranks[self.scenario].max(self.grade());
@@ -524,6 +585,8 @@ impl Game {
             unlocked: self.unlocked,
             hold: self.hold,
             losses: self.losses,
+            event_rounds: self.event_rounds.clone(),
+            mission_state: self.mission_state.clone(),
             units: self.units.clone(),
             owner: self.owner.clone(),
             funds: self.funds,
@@ -586,6 +649,22 @@ impl Game {
             *self = replacement;
             return Ok(());
         }
+        let scenario = &crate::campaign::scenarios()[self.scenario];
+        if s.event_rounds.is_empty() {
+            s.event_rounds = vec![0; scenario.events.len()];
+        }
+        if s.mission_state.is_empty() {
+            s.mission_state = vec![0; scenario.missions.len()];
+        }
+        if s.event_rounds.len() != scenario.events.len()
+            || s.mission_state.len() != scenario.missions.len()
+            || s.event_rounds.iter().any(|&r| r > s.round)
+            || s.mission_state
+                .iter()
+                .any(|&r| r < -2 || r as i64 > s.round as i64)
+        {
+            return Err("戰報資料無效".into());
+        }
         let size = self.data.width * self.data.height;
         // Version 1 saves made before the roster expansion contain five entries.
         if s.roster.len() == 2 && s.rest_until.len() == 2 {
@@ -646,6 +725,10 @@ impl Game {
         self.unlocked = self.unlocked.max(s.unlocked).max(s.scenario);
         self.hold = s.hold;
         self.losses = s.losses;
+        self.event_rounds = s.event_rounds;
+        self.mission_state = s.mission_state;
+        self.journal_open = false;
+        self.journal_unread = false;
         self.briefing = false;
         self.result_dismissed = false;
         self.result_recorded = false;
@@ -1733,6 +1816,7 @@ impl Game {
                 self.order_at(1, site, kind);
             }
         }
+        self.resolve_campaign_content();
         self.evaluate_objectives();
         if self.won.is_some() {
             return;
@@ -1776,6 +1860,55 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn campaign_events_and_missions_reward_once_and_survive_save() {
+        let mut game = Game::default();
+        game.round = 3;
+        game.owner[106] = Some(0);
+        let funds = game.funds[0];
+        let food = game.food[0];
+        game.resolve_campaign_content();
+        assert_eq!(game.event_rounds, vec![3, 0]);
+        assert_eq!(game.mission_state, vec![3, 0]);
+        assert_eq!((game.funds[0], game.food[0]), (funds + 120, food + 70));
+        game.resolve_campaign_content();
+        assert_eq!(game.funds[0], funds + 120);
+        let json = serde_json::to_string(&game.snapshot()).unwrap();
+        let mut restored = Game::default();
+        restored.restore_game(&json).unwrap();
+        restored.resolve_campaign_content();
+        assert_eq!(restored.funds[0], funds + 120);
+        assert_eq!(restored.event_rounds, game.event_rounds);
+    }
+
+    #[test]
+    fn optional_missions_expire_and_do_not_block_victory() {
+        let mut game = Game::default();
+        game.round = 5;
+        game.losses[0] = 1;
+        game.resolve_campaign_content();
+        assert_eq!(game.mission_state[1], -1);
+        game.round = 8;
+        game.resolve_campaign_content();
+        assert_eq!(game.mission_state[0], -1);
+        assert_eq!(game.won, None);
+        game.won = Some(0);
+        assert_eq!(game.grade(), 3);
+    }
+
+    #[test]
+    fn old_saves_initialize_campaign_journal() {
+        let mut game = Game::default();
+        let mut save = serde_json::to_value(game.snapshot()).unwrap();
+        save.as_object_mut().unwrap().remove("event_rounds");
+        save.as_object_mut().unwrap().remove("mission_state");
+        game.restore_game(&save.to_string()).unwrap();
+        assert_eq!(game.event_rounds, vec![0, 0]);
+        assert_eq!(game.mission_state, vec![0, 0]);
+        save["event_rounds"] = serde_json::json!([999, 0]);
+        assert!(game.restore_game(&save.to_string()).is_err());
+    }
 
     #[test]
     fn hold_objectives_require_consecutive_rounds_for_either_side() {

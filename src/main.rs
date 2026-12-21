@@ -159,6 +159,15 @@ fn input(
         }
         return;
     }
+    if game.journal_open {
+        if keys.just_pressed(KeyCode::Escape)
+            || keys.just_pressed(KeyCode::F4)
+            || pointer.is_some_and(|p| (180. ..780.).contains(&p.x) && (625. ..680.).contains(&p.y))
+        {
+            game.journal_open = false;
+        }
+        return;
+    }
     if game.briefing {
         if keys.just_pressed(KeyCode::Enter)
             || keys.just_pressed(KeyCode::Escape)
@@ -185,8 +194,14 @@ fn input(
         }
         return;
     }
+    if keys.just_pressed(KeyCode::F4)
+        || pointer.is_some_and(|p| (268. ..310.).contains(&p.x) && (20. ..60.).contains(&p.y))
+    {
+        game.open_journal();
+        return;
+    }
     if (keys.just_pressed(KeyCode::F3)
-        || pointer.is_some_and(|p| (248. ..310.).contains(&p.x) && (20. ..60.).contains(&p.y)))
+        || pointer.is_some_and(|p| (227. ..267.).contains(&p.x) && (20. ..60.).contains(&p.y)))
         && game.menu.is_none()
         && game.pending.is_none()
         && !game.is_walking()
@@ -229,7 +244,7 @@ fn input(
         return;
     }
     if keys.just_pressed(KeyCode::F2)
-        || pointer.is_some_and(|p| (185. ..310.).contains(&p.x) && (20. ..60.).contains(&p.y))
+        || pointer.is_some_and(|p| (185. ..227.).contains(&p.x) && (20. ..60.).contains(&p.y))
     {
         game.open_menu(Menu::Campaign);
         return;
@@ -500,6 +515,72 @@ fn scale_text(windows: Query<&Window>, mut labels: Query<(&BaseFontSize, &mut Te
     }
 }
 
+fn draw_journal(commands: &mut Commands, game: &Game) {
+    let scenario = &campaign::scenarios()[game.scenario];
+    panel(commands, 0., 0., 960., 720., "#142b29");
+    label(
+        commands,
+        format!("{}　戰報與任務", scenario.name),
+        180.,
+        70.,
+        30.,
+    );
+    label(commands, "戰役事件".into(), 180., 125., 20.);
+    let mut y = 158.;
+    for (i, event) in scenario.events.iter().enumerate() {
+        let round = game.event_rounds[i];
+        let detail = if round > 0 {
+            format!(
+                "第 {round} 回合　{}　軍費 +{}／糧草 +{}",
+                event.text, event.reward.funds, event.reward.food
+            )
+        } else {
+            format!("未觸發　{}", event.trigger.hint(game.data.width))
+        };
+        label(commands, event.name.clone(), 180., y, 18.);
+        label(commands, detail, 200., y + 25., 15.);
+        y += 62.;
+    }
+    label(commands, "可選任務".into(), 180., y + 8., 20.);
+    y += 40.;
+    for (i, mission) in scenario.missions.iter().enumerate() {
+        let state = game.mission_state[i];
+        let status = if state > 0 {
+            format!("第 {state} 回合完成")
+        } else if state == -2 {
+            "未完成".into()
+        } else if state < 0 {
+            "已逾期".into()
+        } else {
+            "進行中".into()
+        };
+        label(
+            commands,
+            format!("{}　{}", mission.name, status),
+            180.,
+            y,
+            18.,
+        );
+        label(commands, mission.text.clone(), 200., y + 25., 15.);
+        label(
+            commands,
+            format!(
+                "{}　期限 {} 回合　軍費 +{}／糧草 +{}",
+                mission.condition.hint(game.data.width),
+                mission.deadline,
+                mission.reward.funds,
+                mission.reward.food
+            ),
+            200.,
+            y + 44.,
+            15.,
+        );
+        y += 80.;
+    }
+    panel(commands, 180., 625., 600., 55., "#42654d");
+    label(commands, "[Esc] 返回戰場".into(), 200., 640., 20.);
+}
+
 fn draw_briefing(commands: &mut Commands, game: &Game) {
     let scenario = &campaign::scenarios()[game.scenario];
     panel(commands, 0., 0., 960., 720., "#142b29");
@@ -555,7 +636,13 @@ fn draw_result(commands: &mut Commands, game: &Game) {
     );
     label(
         commands,
-        format!("回合 {}　蜀軍退場 {} 次", game.round, game.losses[0]),
+        format!(
+            "回合 {}　蜀軍退場 {} 次　可選任務 {}/{}",
+            game.round,
+            game.losses[0],
+            game.mission_state.iter().filter(|&&s| s > 0).count(),
+            game.mission_state.len()
+        ),
         180.,
         245.,
         21.,
@@ -663,6 +750,10 @@ fn draw(
         draw_arena(&mut commands, arena, &assets);
         return;
     }
+    if game.journal_open {
+        draw_journal(&mut commands, &game);
+        return;
+    }
     if game.briefing {
         draw_briefing(&mut commands, &game);
         return;
@@ -677,8 +768,20 @@ fn draw(
     }
     label(&mut commands, "三國爭鋒".into(), 72., 20., 26.);
     panel(&mut commands, 185., 20., 125., 40., "#263d43");
-    label(&mut commands, "[F2] 戰役".into(), 187., 30., 12.);
-    label(&mut commands, "[F3] 戰況".into(), 249., 30., 12.);
+    label(&mut commands, "[F2]戰役".into(), 186., 31., 9.);
+    label(&mut commands, "[F3]戰況".into(), 228., 31., 9.);
+    label(
+        &mut commands,
+        if game.journal_unread {
+            "[F4]戰報*"
+        } else {
+            "[F4]戰報"
+        }
+        .into(),
+        269.,
+        31.,
+        9.,
+    );
     for (x, title) in [(320., "[V] 存檔"), (400., "[O] 讀檔"), (480., "[P] 補兵")] {
         panel(&mut commands, x, 20., 76., 40., "#263d43");
         label(&mut commands, title.into(), x + 4., 28., 15.);
@@ -764,6 +867,10 @@ fn draw(
                     if matches!(&campaign::scenarios()[game.scenario].objective, campaign::Objective::Hold { sites, .. } | campaign::Objective::Control { sites } if sites.contains(&pos))
                     {
                         format!("目標・{owner}")
+                    } else if campaign::scenarios()[game.scenario].missions.iter().enumerate().any(|(i, m)| {
+                        game.mission_state[i] == 0 && matches!(&m.condition, campaign::Condition::Control { sites } if sites.contains(&pos))
+                    }) {
+                        format!("任務・{owner}")
                     } else {
                         format!("{owner}・{site}")
                     },
