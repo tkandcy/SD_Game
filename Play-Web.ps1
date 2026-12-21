@@ -1,7 +1,8 @@
 param([switch]$Lan)
 
 $ErrorActionPreference = 'Stop'
-$bin = Join-Path $PSScriptRoot 'target/web-tools/trunk.exe'
+$bin = Join-Path $PSScriptRoot '.tools/trunk.exe'
+if (!(Test-Path $bin)) { $bin = Join-Path $PSScriptRoot 'target/web-tools/trunk.exe' }
 if (!(Test-Path $bin)) {
     $bin = (Get-Command trunk -CommandType Application).Source
 }

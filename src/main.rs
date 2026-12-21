@@ -144,6 +144,45 @@ fn input(
         }
         return;
     }
+    if game.pending.is_some() {
+        if keys.just_pressed(KeyCode::KeyA)
+            || pointer.is_some_and(|p| (72. ..330.).contains(&p.x) && (600. ..656.).contains(&p.y))
+        {
+            game.attack_action();
+        } else if keys.just_pressed(KeyCode::KeyD)
+            || pointer.is_some_and(|p| (340. ..590.).contains(&p.x) && (600. ..656.).contains(&p.y))
+        {
+            game.duel_action();
+        } else if keys.just_pressed(KeyCode::Escape)
+            || pointer.is_some_and(|p| (600. ..888.).contains(&p.x) && (600. ..656.).contains(&p.y))
+        {
+            game.cancel_action();
+        }
+        return;
+    }
+    if let Some(p) = pointer {
+        if (670. ..700.).contains(&p.y) && (700. ..888.).contains(&p.x) {
+            match ((p.x - 700.) / 47.) as usize {
+                0 => game.camera.0 = game.camera.0.saturating_sub(3),
+                1 => game.camera.0 = (game.camera.0 + 3).min(12),
+                2 => game.camera.1 = game.camera.1.saturating_sub(3),
+                _ => game.camera.1 = (game.camera.1 + 3).min(8),
+            }
+            return;
+        }
+    }
+    if keys.just_pressed(KeyCode::ArrowLeft) {
+        game.camera.0 = game.camera.0.saturating_sub(3);
+    }
+    if keys.just_pressed(KeyCode::ArrowRight) {
+        game.camera.0 = (game.camera.0 + 3).min(12);
+    }
+    if keys.just_pressed(KeyCode::ArrowUp) {
+        game.camera.1 = game.camera.1.saturating_sub(3);
+    }
+    if keys.just_pressed(KeyCode::ArrowDown) {
+        game.camera.1 = (game.camera.1 + 3).min(8);
+    }
     if keys.just_pressed(KeyCode::KeyB) {
         game.start_practice();
         return;
@@ -187,7 +226,8 @@ fn input(
         if !over && (72. ..888.).contains(&pos.x) && (108. ..588.).contains(&pos.y) {
             let col = ((pos.x - 72.) / 68.) as usize;
             let row = ((pos.y - 108.) / 60.) as usize;
-            game.click(row * 12 + col);
+            let pos = (row + game.camera.1) * game.data.width + col + game.camera.0;
+            game.click(pos);
         } else if (600. ..656.).contains(&pos.y) && (72. ..888.).contains(&pos.x) {
             let button = ((pos.x - 72.) / 160.) as usize;
             if button >= kinds.len() {
@@ -355,64 +395,72 @@ fn draw(
     let board = panel(&mut commands, 70., 106., 820., 484., "#142b29");
     commands.entity(board).insert(GlobalZIndex(-2));
     let reachable = game.selected.map(|id| game.reachable(id));
-    for pos in 0..96 {
-        let x = 72. + (pos % 12) as f32 * 68.;
-        let y = 108. + (pos / 12) as f32 * 60.;
-        let (frame, site) = if game.data.bases.contains(&pos) {
-            (4, "主城")
-        } else if game.data.cities.contains(&pos) {
-            (2, "城池")
-        } else if game.data.barracks.contains(&pos) {
-            (3, "兵營")
-        } else if game.data.forest.contains(&pos) {
-            (1, "")
-        } else if game.data.water.contains(&pos) {
-            (5, "")
-        } else {
-            (0, "")
-        };
-        terrain_tile(&mut commands, &assets, frame, x, y);
-        let tint = if game.selected.is_some_and(|id| game.units[id].pos == pos) {
-            Some(("#61c9ff", 0.35))
-        } else if reachable
-            .as_ref()
-            .is_some_and(|cells| cells[pos] != u16::MAX)
-        {
-            let enemy = game
-                .units
-                .iter()
-                .any(|unit| unit.pos == pos && unit.side == 1);
-            Some((if enemy { "#ef713f" } else { "#66e0ad" }, 0.28))
-        } else if game.selected_barracks == Some(pos) {
-            Some(("#ffcf64", 0.20))
-        } else {
-            None
-        };
-        if let Some((color, alpha)) = tint {
-            let tile = panel(&mut commands, x, y, 66., 58., color);
-            commands.entity(tile).insert(BackgroundColor(
-                Srgba::hex(color).unwrap().with_alpha(alpha).into(),
-            ));
-        }
-        if !site.is_empty() {
-            let (owner, color) = match game.owner[pos] {
-                Some(0) => ("蜀", "#164d32"),
-                Some(_) => ("魏", "#193d6c"),
-                None => ("中立", "#69532d"),
+    for row in 0..8 {
+        for col in 0..12 {
+            let pos = (row + game.camera.1) * game.data.width + col + game.camera.0;
+            let x = 72. + col as f32 * 68.;
+            let y = 108. + row as f32 * 60.;
+            let (frame, site) = if game.data.bases.contains(&pos) {
+                (4, "主城")
+            } else if game.data.cities.contains(&pos) {
+                (2, "城池")
+            } else if game.data.barracks.contains(&pos) {
+                (3, "兵營")
+            } else if game.data.forest.contains(&pos) {
+                (1, "")
+            } else if game.data.water.contains(&pos) {
+                (5, "")
+            } else {
+                (0, "")
             };
-            panel(&mut commands, x + 1., y + 1., 64., 14., color);
-            label(
-                &mut commands,
-                format!("{owner}・{site}"),
-                x + 4.,
-                y + 1.,
-                10.,
-            );
+            terrain_tile(&mut commands, &assets, frame, x, y);
+            let tint = if game.selected.is_some_and(|id| game.units[id].pos == pos) {
+                Some(("#61c9ff", 0.35))
+            } else if reachable
+                .as_ref()
+                .is_some_and(|cells| cells[pos] != u16::MAX)
+            {
+                let enemy = game
+                    .units
+                    .iter()
+                    .any(|unit| unit.pos == pos && unit.side == 1);
+                Some((if enemy { "#ef713f" } else { "#66e0ad" }, 0.28))
+            } else if game.selected_barracks == Some(pos) {
+                Some(("#ffcf64", 0.20))
+            } else {
+                None
+            };
+            if let Some((color, alpha)) = tint {
+                let tile = panel(&mut commands, x, y, 66., 58., color);
+                commands.entity(tile).insert(BackgroundColor(
+                    Srgba::hex(color).unwrap().with_alpha(alpha).into(),
+                ));
+            }
+            if !site.is_empty() {
+                let (owner, color) = match game.owner[pos] {
+                    Some(0) => ("蜀", "#164d32"),
+                    Some(_) => ("魏", "#193d6c"),
+                    None => ("中立", "#69532d"),
+                };
+                panel(&mut commands, x + 1., y + 1., 64., 14., color);
+                label(
+                    &mut commands,
+                    format!("{owner}・{site}"),
+                    x + 4.,
+                    y + 1.,
+                    10.,
+                );
+            }
         }
     }
     for unit in &game.units {
-        let x = 72. + unit.visual_pos.x * 68.;
-        let y = 108. + unit.visual_pos.y * 60.;
+        let vx = unit.visual_pos.x - game.camera.0 as f32;
+        let vy = unit.visual_pos.y - game.camera.1 as f32;
+        if !(0.0..12.0).contains(&vx) || !(0.0..8.0).contains(&vy) {
+            continue;
+        }
+        let x = 72. + vx * 68.;
+        let y = 108. + vy * 60.;
         let frame = if unit.route.is_empty() {
             0
         } else {
@@ -447,10 +495,10 @@ fn draw(
         let name_label = label(
             &mut commands,
             format!(
-                "{} {} {}",
+                "{} {} LV{}",
                 if unit.side == 0 { "蜀" } else { "魏" },
                 game.character_name(unit.side, unit.kind),
-                unit.hp
+                unit.progress.level
             ),
             x + 3.,
             y + 47.,
@@ -465,52 +513,76 @@ fn draw(
             label(&mut commands, "俯".into(), x + 53., y + 16., 12.);
         }
     }
-    for (slot, kind) in game.recruitable_kinds().into_iter().enumerate() {
-        let unit = &game.data.units[kind];
-        panel(
-            &mut commands,
-            72. + 160. * slot as f32,
-            600.,
-            150.,
-            56.,
-            "#263d43",
-        );
+    if game.pending.is_some() {
+        for (x, title) in [
+            (72., "[A] 普通攻擊"),
+            (340., "[D] 單挑"),
+            (600., "[Esc] 取消"),
+        ] {
+            panel(&mut commands, x, 600., 250., 56., "#263d43");
+            label(&mut commands, title.into(), x + 8., 614., 18.);
+        }
+    } else {
+        for (slot, kind) in game.recruitable_kinds().into_iter().enumerate() {
+            let unit = &game.data.units[kind];
+            panel(
+                &mut commands,
+                72. + 160. * slot as f32,
+                600.,
+                150.,
+                56.,
+                "#263d43",
+            );
+            label(
+                &mut commands,
+                format!("[{}] {}", slot + 1, unit.name),
+                80. + 160. * slot as f32,
+                602.,
+                16.,
+            );
+            label(
+                &mut commands,
+                format!("軍費 {}／糧草 {}", unit.cost.unwrap_or(0), unit.food_cost),
+                80. + 160. * slot as f32,
+                628.,
+                11.,
+            );
+        }
+        panel(&mut commands, 712., 600., 176., 56., "#3e4e5a");
         label(
             &mut commands,
-            format!("[{}] {}", slot + 1, unit.name),
-            80. + 160. * slot as f32,
-            602.,
+            if game.won.is_some() || game.drawn {
+                "重新開始".into()
+            } else {
+                "[空白鍵] 結束回合".into()
+            },
+            720.,
+            616.,
             16.,
         );
-        label(
-            &mut commands,
-            format!("軍費 {}／糧草 {}", unit.cost.unwrap_or(0), unit.food_cost),
-            80. + 160. * slot as f32,
-            628.,
-            11.,
-        );
     }
-    panel(&mut commands, 712., 600., 176., 56., "#3e4e5a");
-    label(
-        &mut commands,
-        if game.won.is_some() || game.drawn {
-            "重新開始".into()
-        } else {
-            "[空白鍵] 結束回合".into()
-        },
-        720.,
-        616.,
-        16.,
-    );
-    let message = if game.is_walking() {
+    for (i, title) in ["←", "→", "↑", "↓"].into_iter().enumerate() {
+        let x = 700. + i as f32 * 47.;
+        panel(&mut commands, x, 670., 44., 29., "#263d43");
+        label(&mut commands, title.into(), x + 12., 670., 18.);
+    }
+    let message = if let Some((a, b)) = game.pending {
+        format!(
+            "[A] 攻擊（預計敵損 {}）　[D] 單挑　[Esc] 取消",
+            game.damage(a, b, false)
+        )
+    } else if game.is_walking() {
         "部隊行軍中".to_string()
     } else if game.message == "蜀軍行動" {
         game.selected
             .map(|id| {
                 format!(
-                    "{}・{}　移動 {}　{}",
+                    "{} LV{} EXP {}/100　HP {}　兵力 {}　移動 {}　{}",
                     game.character_name(0, game.units[id].kind),
-                    game.weapon_name(0, game.units[id].kind),
+                    game.units[id].progress.level,
+                    game.units[id].progress.exp,
+                    game.units[id].hp,
+                    game.units[id].soldiers,
                     game.data.units[game.units[id].kind].movement,
                     if game.units[id].moved {
                         "本回合已行動"
@@ -519,15 +591,39 @@ fn draw(
                     }
                 )
             })
-            .unwrap_or_else(|| "點選部隊移動，點己方兵營切換招募據點".into())
+            .unwrap_or_else(|| {
+                format!(
+                    "方向鍵移動地圖（{},{}）　點選部隊移動",
+                    game.camera.0 + 1,
+                    game.camera.1 + 1
+                )
+            })
     } else {
         game.message.clone()
     };
     label(&mut commands, message, 72., 662., 14.);
     label(
         &mut commands,
-        game.inspected
-            .map(|pos| format!("{}　[B] 地形試戰", game.tile_description(pos)))
+        game.selected
+            .map(|id| {
+                let u = &game.units[id];
+                let a = game.attributes(u.side, u.kind, u.progress.level);
+                format!(
+                    "武力 {}　智力 {}　攻擊 {}　防禦 {}　謀略 {}/{}　兵力 {}/{}",
+                    a.martial,
+                    a.intelligence,
+                    a.attack,
+                    a.defense,
+                    u.mp,
+                    a.mp,
+                    u.soldiers,
+                    a.capacity
+                )
+            })
+            .or_else(|| {
+                game.inspected
+                    .map(|pos| format!("{}　[B] 地形試戰", game.tile_description(pos)))
+            })
             .unwrap_or_else(|| "點地格查看效果　[B] 地形試戰".into()),
         72.,
         689.,

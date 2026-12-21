@@ -1,36 +1,78 @@
 {
-  "width": 12,
-  "height": 8,
+  "width": 24,
+  "height": 16,
   "starting_funds": 300,
   "income": 50,
   "limit": 32,
   "bases": [
-    37,
-    58
+    146,
+    212
   ],
   "cities": [
-    15,
-    29,
-    66,
-    80
+    54,
+    106,
+    252,
+    304,
+    101,
+    114,
+    257,
+    270
   ],
   "forest": [
-    26,
-    27,
-    40,
-    41,
-    54,
-    55,
-    68,
-    69
+    73,
+    74,
+    75,
+    96,
+    97,
+    98,
+    100,
+    102,
+    152,
+    154,
+    204,
+    206,
+    219,
+    220,
+    221,
+    244,
+    245,
+    246,
+    256,
+    258,
+    290,
+    291,
+    292
   ],
   "water": [
     0,
-    1,
-    12,
-    83,
-    94,
-    95
+    2,
+    48,
+    264,
+    265,
+    266,
+    267,
+    268,
+    269,
+    271,
+    272,
+    273,
+    274,
+    275,
+    276,
+    277,
+    278,
+    279,
+    280,
+    281,
+    282,
+    283,
+    284,
+    285,
+    286,
+    287,
+    310,
+    356,
+    358
   ],
   "commanders": [
     {
@@ -146,17 +188,124 @@
   "base_food_income": 20,
   "forest_defense_percent": 25,
   "barracks": [
-    38,
-    57,
-    43,
-    52
+    148,
+    210,
+    158,
+    200,
+    126,
+    137,
+    241,
+    262
   ],
   "starting_cities": [
-    15,
-    80
+    54,
+    304
   ],
   "starting_barracks": [
-    38,
-    57
-  ]
+    148,
+    210
+  ],
+  "attributes": [
+    [
+      {
+        "martial": 96,
+        "intelligence": 76,
+        "hp": 125,
+        "mp": 65,
+        "attack": 90,
+        "defense": 95,
+        "capacity": 1200
+      },
+      {
+        "martial": 97,
+        "intelligence": 79,
+        "hp": 130,
+        "mp": 60,
+        "attack": 95,
+        "defense": 88,
+        "capacity": 1200
+      },
+      {
+        "martial": 98,
+        "intelligence": 35,
+        "hp": 150,
+        "mp": 30,
+        "attack": 98,
+        "defense": 80,
+        "capacity": 1100
+      },
+      {
+        "martial": 100,
+        "intelligence": 26,
+        "hp": 180,
+        "mp": 25,
+        "attack": 110,
+        "defense": 100,
+        "capacity": 2000
+      },
+      {
+        "martial": 40,
+        "intelligence": 30,
+        "hp": 60,
+        "mp": 10,
+        "attack": 45,
+        "defense": 45,
+        "capacity": 800
+      }
+    ],
+    [
+      {
+        "martial": 92,
+        "intelligence": 62,
+        "hp": 135,
+        "mp": 50,
+        "attack": 90,
+        "defense": 85,
+        "capacity": 1200
+      },
+      {
+        "martial": 95,
+        "intelligence": 78,
+        "hp": 125,
+        "mp": 70,
+        "attack": 93,
+        "defense": 90,
+        "capacity": 1200
+      },
+      {
+        "martial": 97,
+        "intelligence": 36,
+        "hp": 155,
+        "mp": 30,
+        "attack": 97,
+        "defense": 88,
+        "capacity": 1100
+      },
+      {
+        "martial": 100,
+        "intelligence": 26,
+        "hp": 180,
+        "mp": 25,
+        "attack": 110,
+        "defense": 100,
+        "capacity": 2000
+      },
+      {
+        "martial": 40,
+        "intelligence": 30,
+        "hp": 60,
+        "mp": 10,
+        "attack": 45,
+        "defense": 45,
+        "capacity": 800
+      }
+    ]
+  ],
+  "growth": {
+    "hp": 0.03,
+    "mp": 0.02,
+    "attack": 0.025,
+    "defense": 0.025,
+    "capacity": 0.05
+  }
 }

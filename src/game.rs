@@ -12,7 +12,6 @@ pub struct Model {
     #[serde(default)]
     pub infantry: bool,
     turns: u32,
-    hp: u32,
     pub movement: u16,
     power: u32,
 }
@@ -27,7 +26,7 @@ pub struct Commander {
 
 #[derive(Deserialize)]
 pub struct Map {
-    width: usize,
+    pub width: usize,
     height: usize,
     starting_funds: u32,
     starting_food: u32,
@@ -48,6 +47,39 @@ pub struct Map {
     pub enemy_weapons: Vec<String>,
     pub animations: [Vec<String>; 2],
     pub commanders: Vec<Commander>,
+    pub attributes: Vec<Vec<Attributes>>,
+    growth: Growth,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+pub struct Attributes {
+    pub martial: u32,
+    pub intelligence: u32,
+    pub hp: u32,
+    pub mp: u32,
+    pub attack: u32,
+    pub defense: u32,
+    pub capacity: u32,
+}
+
+#[derive(Deserialize)]
+struct Growth {
+    hp: f32,
+    mp: f32,
+    attack: f32,
+    defense: f32,
+    capacity: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Progress {
+    pub level: u32,
+    pub exp: u32,
+}
+impl Default for Progress {
+    fn default() -> Self {
+        Self { level: 1, exp: 0 }
+    }
 }
 
 pub struct Unit {
@@ -59,6 +91,10 @@ pub struct Unit {
     pub visual_pos: Vec2,
     pub walk_clock: f32,
     pub route: Vec<Vec2>,
+    pub progress: Progress,
+    pub soldiers: u32,
+    pub mp: u32,
+    pub guard_penalty: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +125,9 @@ pub struct Game {
     pub arena: Option<Arena>,
     encounter: Option<(usize, usize)>,
     rules: Rules,
+    pub camera: (usize, usize),
+    pub pending: Option<(usize, usize)>,
+    roster: [[Progress; 5]; 2],
 }
 
 impl Default for Game {
@@ -96,7 +135,8 @@ impl Default for Game {
         let data: Map = serde_json::from_str(include_str!("../assets/frontier.json"))
             .expect("Invalid assets/frontier.json");
         let size = data.width * data.height;
-        assert_eq!((data.width, data.height), (12, 8));
+        assert_eq!((data.width, data.height), (24, 16));
+        assert!(data.attributes.len() == 2 && data.attributes.iter().all(|a| a.len() == 5));
         assert!(data
             .bases
             .iter()
@@ -145,6 +185,9 @@ impl Default for Game {
             arena: None,
             encounter: None,
             rules: Rules::load(),
+            camera: (0, 4),
+            pending: None,
+            roster: [[Progress::default(); 5]; 2],
         };
         for side in 0..2 {
             let base = game.data.bases[side];
@@ -205,7 +248,10 @@ impl Game {
         let mut current = target;
         let mut path = Vec::new();
         while current != start {
-            path.push(Vec2::new((current % 12) as f32, (current / 12) as f32));
+            path.push(Vec2::new(
+                (current % self.data.width) as f32,
+                (current / self.data.width) as f32,
+            ));
             let step = if self.data.water.contains(&current) {
                 3
             } else if self.data.forest.contains(&current) {
@@ -297,13 +343,22 @@ impl Game {
     }
 
     fn spawn(&mut self, side: usize, pos: usize, kind: usize, moved: bool) {
+        let progress = self.roster[side][kind];
+        let stats = self.attributes(side, kind, progress.level);
         self.units.push(Unit {
             side,
             pos,
             kind,
-            hp: self.data.units[kind].hp,
+            hp: stats.hp,
+            progress,
+            soldiers: stats.capacity,
+            mp: stats.mp,
+            guard_penalty: 0,
             moved,
-            visual_pos: Vec2::new((pos % 12) as f32, (pos / 12) as f32),
+            visual_pos: Vec2::new(
+                (pos % self.data.width) as f32,
+                (pos / self.data.width) as f32,
+            ),
             walk_clock: 0.,
             route: Vec::new(),
         });
@@ -378,6 +433,11 @@ impl Game {
         if let Some(id) = self.selected {
             if self.reachable(id)[pos] != u16::MAX {
                 self.selected = None;
+                if let Some(enemy) = self.units.iter().position(|u| u.pos == pos && u.side == 1) {
+                    self.pending = Some((id, enemy));
+                    self.message = "接敵　[A] 普通攻擊　[D] 單挑　[Esc] 取消".into();
+                    return;
+                }
                 self.advance(id, pos);
                 return;
             }
@@ -386,6 +446,115 @@ impl Game {
             self.selected_barracks = Some(pos);
             self.selected = None;
         }
+    }
+
+    pub fn attributes(&self, side: usize, kind: usize, level: u32) -> Attributes {
+        let mut a = self.data.attributes[side][kind];
+        let n = level.clamp(1, 99) as f32 - 1.;
+        let g = &self.data.growth;
+        let grow = |v: u32, rate: f32| (v as f32 * (1. + n * rate)).round() as u32;
+        a.hp = grow(a.hp, g.hp);
+        a.mp = grow(a.mp, g.mp);
+        a.attack = grow(a.attack, g.attack);
+        a.defense = grow(a.defense, g.defense);
+        a.capacity = grow(a.capacity, g.capacity);
+        a
+    }
+
+    fn award(&mut self, id: usize, exp: u32) {
+        let side = self.units[id].side;
+        let kind = self.units[id].kind;
+        let old = self.attributes(side, kind, self.units[id].progress.level);
+        let p = &mut self.units[id].progress;
+        let total = p.exp.saturating_add(exp);
+        p.level = (p.level + total / 100).min(99);
+        p.exp = if p.level == 99 { 0 } else { total % 100 };
+        let progress = *p;
+        if kind != 4 {
+            self.roster[side][kind] = progress;
+        }
+        let new = self.attributes(side, kind, progress.level);
+        self.units[id].hp += new.hp - old.hp;
+        self.units[id].mp += new.mp - old.mp;
+    }
+
+    pub fn cancel_action(&mut self) {
+        self.pending = None;
+        self.message = "蜀軍行動".into();
+    }
+
+    pub fn duel_action(&mut self) {
+        if let Some((a, b)) = self.pending.take() {
+            let x = self.attributes(
+                self.units[a].side,
+                self.units[a].kind,
+                self.units[a].progress.level,
+            );
+            let y = self.attributes(
+                self.units[b].side,
+                self.units[b].kind,
+                self.units[b].progress.level,
+            );
+            if self.units[b].kind != 3 && y.martial > x.martial + 5 {
+                self.units[a].moved = true;
+                self.units[b].guard_penalty = 1;
+                self.message = "敵將拒絕單挑，本回合行動結束".into();
+                return;
+            }
+            let pos = self.units[b].pos;
+            self.advance(a, pos);
+        }
+    }
+
+    pub fn attack_action(&mut self) {
+        if let Some((a, b)) = self.pending.take() {
+            self.normal_attack(a, b);
+        }
+    }
+
+    pub fn damage(&self, a: usize, b: usize, retaliation: bool) -> u32 {
+        let attacker = &self.units[a];
+        let defender = &self.units[b];
+        let x = self.attributes(attacker.side, attacker.kind, attacker.progress.level);
+        let y = self.attributes(defender.side, defender.kind, defender.progress.level);
+        let attack = x.attack as f64 * x.martial as f64 / 100.;
+        let terrain = if self.data.forest.contains(&defender.pos) {
+            0.75
+        } else {
+            1.
+        };
+        let defense = y.defense as f64 * if defender.guard_penalty > 0 { 0.85 } else { 1. };
+        let counter = if retaliation { 0.65 } else { 1. };
+        ((attacker.soldiers as f64 * attack / (attack + defense).max(1.) * 0.4 * terrain * counter)
+            .round() as u32)
+            .max(1)
+            .min(defender.soldiers)
+    }
+
+    fn normal_attack(&mut self, a: usize, b: usize) {
+        let target = self.units[b].pos;
+        let loss = self.damage(a, b, false);
+        self.units[a].moved = true;
+        self.units[b].soldiers -= loss;
+        let counter = if self.units[b].soldiers > 0 {
+            self.damage(b, a, true)
+        } else {
+            0
+        };
+        self.units[a].soldiers -= counter;
+        let won = self.units[b].soldiers == 0;
+        self.award(a, if won { 50 } else { 10 });
+        if won {
+            self.units[a].pos = target;
+            self.units[a].visual_pos = Vec2::new(
+                (target % self.data.width) as f32,
+                (target / self.data.width) as f32,
+            );
+            let side = self.units[a].side;
+            self.capture(side, target);
+        }
+        self.message = format!("普通攻擊　敵軍損失 {loss}　我軍損失 {counter}");
+        self.units.retain(|u| u.soldiers > 0);
     }
 
     fn advance(&mut self, id: usize, pos: usize) {
@@ -400,7 +569,11 @@ impl Game {
             };
             let models = sides.map(|index| self.units[index].kind);
             let hp = std::array::from_fn(|side| {
-                (self.units[sides[side]].hp, self.data.units[models[side]].hp)
+                (
+                    self.units[sides[side]].hp,
+                    self.attributes(side, models[side], self.units[sides[side]].progress.level)
+                        .hp,
+                )
             });
             let weapons = models.map(|kind| self.rules.weapons[kind]);
             self.encounter = Some((id, defender));
@@ -446,7 +619,7 @@ impl Game {
             .selected
             .and_then(|id| self.units.get(id))
             .map_or(0, |unit| unit.kind);
-        let hp = self.data.units[kind].hp;
+        let hp = self.attributes(0, kind, 1).hp;
         let mut arena = Arena::new(
             self.scene_at(tile),
             self.mode_at(tile),
@@ -512,10 +685,18 @@ impl Game {
         let pos = self.units[defender].pos;
         self.units[attacker].hp = hp[side];
         self.units[defender].hp = hp[1 - side];
+        if hp[side] > 0 && hp[1 - side] == 0 {
+            self.award(attacker, 60);
+        } else if hp[1 - side] > 0 && hp[side] == 0 {
+            self.award(defender, 60);
+        }
         let captured = hp[side] > 0 && hp[1 - side] == 0;
         if captured {
             self.units[attacker].pos = pos;
-            self.units[attacker].visual_pos = Vec2::new((pos % 12) as f32, (pos / 12) as f32);
+            self.units[attacker].visual_pos = Vec2::new(
+                (pos % self.data.width) as f32,
+                (pos / self.data.width) as f32,
+            );
             self.units[attacker].route.clear();
             self.capture(side, pos);
         }
@@ -594,6 +775,15 @@ impl Game {
         let Some(model) = self.data.units.get(kind) else {
             return false;
         };
+        if kind != 4
+            && (self.units.iter().any(|u| u.side == side && u.kind == kind)
+                || self.queue.iter().any(|o| o.side == side && o.kind == kind))
+        {
+            if side == 0 {
+                self.message = "此武將已出陣或集結中".into();
+            }
+            return false;
+        }
         let Some(cost) = model.cost else { return false };
         if !self.data.barracks.contains(&site) || self.owner[site] != Some(side) {
             if side == 0 {
@@ -658,6 +848,7 @@ impl Game {
         for unit in &mut self.units {
             if unit.side == side {
                 unit.moved = false;
+                unit.guard_penalty = unit.guard_penalty.saturating_sub(1);
             }
         }
         let mut index = 0;
@@ -700,7 +891,8 @@ impl Game {
             let target = (0..costs.len())
                 .filter(|&pos| costs[pos] != u16::MAX)
                 .min_by_key(|&pos| {
-                    let distance = (pos % 12).abs_diff(base % 12) + (pos / 12).abs_diff(base / 12);
+                    let distance = (pos % self.data.width).abs_diff(base % self.data.width)
+                        + (pos / self.data.width).abs_diff(base / self.data.width);
                     let mut score = distance as i32;
                     if let Some(enemy) = self.units.iter().find(|unit| unit.pos == pos) {
                         let attacker = &self.units[id];
@@ -727,7 +919,11 @@ impl Game {
                     (score, costs[pos])
                 });
             if let Some(pos) = target {
-                self.advance(id, pos);
+                if let Some(enemy) = self.units.iter().position(|u| u.pos == pos && u.side == 0) {
+                    self.normal_attack(id, enemy);
+                } else {
+                    self.advance(id, pos);
+                }
             } else {
                 self.units[id].moved = true;
             }
@@ -797,6 +993,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn progression_keeps_fixed_attributes_and_caps_at_99() {
+        let mut game = Game::default();
+        game.award(1, 125);
+        assert_eq!(
+            (game.units[1].progress.level, game.units[1].progress.exp),
+            (2, 25)
+        );
+        let a = game.attributes(0, 0, 1);
+        let b = game.attributes(0, 0, 99);
+        assert_eq!((a.martial, a.intelligence), (b.martial, b.intelligence));
+        assert!(b.hp > a.hp && b.capacity > a.capacity);
+        game.award(1, 100000);
+        assert_eq!(
+            (game.units[1].progress.level, game.units[1].progress.exp),
+            (99, 0)
+        );
+    }
+
+    #[test]
+    fn normal_attack_reduces_both_armies_and_consumes_action() {
+        let mut game = Game::default();
+        let before = (game.units[1].soldiers, game.units[3].soldiers);
+        game.pending = Some((1, 3));
+        game.attack_action();
+        assert!(game.units[1].soldiers < before.0);
+        assert!(game.units[3].soldiers < before.1);
+        assert!(game.units[1].moved);
+        assert_eq!(game.units[1].progress.exp, 10);
+    }
+
+    #[test]
+    fn unique_generals_cannot_be_recruited_twice() {
+        let mut game = Game::default();
+        assert!(!game.order_at(0, game.data.starting_barracks[0], 0));
+    }
+
+    #[test]
     fn selected_difficulty_reaches_practice_and_real_encounters_without_hp_boosts() {
         for level in 0..4 {
             let mut game = Game::default();
@@ -806,7 +1039,7 @@ mod tests {
                 game.arena.as_ref().unwrap().ai_profile.name,
                 game.data.commanders[level].name
             );
-            assert_eq!(game.arena.as_ref().unwrap().fighters[1].max_hp, 45);
+            assert_eq!(game.arena.as_ref().unwrap().fighters[1].max_hp, 125);
             game.leave_practice();
             let enemy = game.units[3].pos;
             game.advance(1, enemy);
@@ -814,7 +1047,7 @@ mod tests {
                 game.arena.as_ref().unwrap().ai_profile.name,
                 game.data.commanders[level].name
             );
-            assert_eq!(game.arena.as_ref().unwrap().fighters[1].max_hp, 45);
+            assert_eq!(game.arena.as_ref().unwrap().fighters[1].max_hp, 135);
         }
     }
 
@@ -908,7 +1141,7 @@ mod tests {
         let start = game.units[1].pos;
         let enemy = game.units[3].pos;
         game.advance(1, enemy);
-        assert_eq!(game.arena.as_ref().unwrap().fighters[0].hp, 45);
+        assert_eq!(game.arena.as_ref().unwrap().fighters[0].hp, 125);
         game.finish_battle([12, 31]);
         game.finish_battle([0, 0]);
         assert_eq!((game.units[1].pos, game.units[1].hp), (start, 12));
@@ -952,14 +1185,18 @@ mod tests {
         assert!(!game.is_walking());
         assert_eq!(
             game.units[1].visual_pos,
-            Vec2::new((target % 12) as f32, (target / 12) as f32)
+            Vec2::new(
+                (target % game.data.width) as f32,
+                (target / game.data.width) as f32
+            )
         );
-        assert_eq!(game.units[1].hp, 45);
+        assert_eq!(game.units[1].hp, 125);
     }
 
     #[test]
     fn production_debits_once_and_new_units_wait() {
         let mut game = Game::default();
+        game.units[1].kind = 1;
         game.order(0, 0);
         game.order(0, 0);
         assert_eq!(game.funds[0], 200);
@@ -989,6 +1226,7 @@ mod tests {
     #[test]
     fn barracks_have_independent_queues_and_can_recruit_infantry() {
         let mut game = Game::default();
+        game.units[1].kind = 1;
         let first = game.data.starting_barracks[0];
         let second = game.data.barracks[3];
         game.capture(0, second);
@@ -1043,7 +1281,7 @@ mod tests {
         let mut game = Game::default();
         let site = game.data.starting_barracks[0];
         assert!(game.order_at(0, site, 4));
-        let neighbors: Vec<usize> = game.neighbors(site).collect();
+        let neighbors: Vec<usize> = std::iter::once(site).chain(game.neighbors(site)).collect();
         for pos in neighbors {
             if !game.units.iter().any(|unit| unit.pos == pos) {
                 game.spawn(0, pos, 4, false);
