@@ -116,6 +116,132 @@ fn asset_path() -> String {
     }
 }
 
+fn board_position(game: &Game, p: Vec2) -> Option<usize> {
+    if !(72. ..888.).contains(&p.x) || !(108. ..588.).contains(&p.y) {
+        return None;
+    }
+    let col = ((p.x - 72.) / 68.) as usize;
+    let row = ((p.y - 108.) / 60.) as usize;
+    Some((row + game.camera.1) * game.data.width + col + game.camera.0)
+}
+
+fn command_label(command: MapCommand) -> &'static str {
+    match command {
+        MapCommand::Move => "移動",
+        MapCommand::Attack => "普通攻擊",
+        MapCommand::Duel => "單挑",
+        MapCommand::Tactics => "計謀",
+        MapCommand::Supply => "補兵",
+        MapCommand::Wait => "待機",
+    }
+}
+
+fn map_command_input(game: &mut Game, keys: &ButtonInput<KeyCode>, pointer: Option<Vec2>) {
+    if keys.just_pressed(KeyCode::Escape)
+        || pointer.is_some_and(|p| (520. ..690.).contains(&p.x) && (670. ..700.).contains(&p.y))
+    {
+        game.command_cancel();
+        return;
+    }
+    let mode = game.command_mode;
+    if mode == Some(CommandMode::Menu) || mode == Some(CommandMode::Tactics) {
+        let count = if mode == Some(CommandMode::Menu) {
+            game.map_commands().len()
+        } else {
+            game.available_tactics().len()
+        };
+        if count == 0 {
+            game.command_cancel();
+            return;
+        }
+        let cols = if mode == Some(CommandMode::Menu) {
+            3
+        } else {
+            5
+        };
+        for (key, step) in [
+            (KeyCode::ArrowLeft, -1),
+            (KeyCode::ArrowRight, 1),
+            (KeyCode::ArrowUp, -cols),
+            (KeyCode::ArrowDown, cols),
+        ] {
+            if keys.just_pressed(key) {
+                game.command_index =
+                    (game.command_index as i32 + step).rem_euclid(count as i32) as usize;
+                return;
+            }
+        }
+        let mut choice = None;
+        for (i, key) in [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+            KeyCode::Digit7,
+            KeyCode::Digit8,
+            KeyCode::Digit9,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if keys.just_pressed(key) && i < count {
+                choice = Some(i);
+            }
+        }
+        if keys.just_pressed(KeyCode::Enter) {
+            choice = Some(game.command_index.min(count - 1));
+        }
+        if let Some(p) = pointer {
+            if (72. ..888.).contains(&p.x) && (600. ..656.).contains(&p.y) {
+                let width = if cols == 3 { 272. } else { 163. };
+                let i =
+                    ((p.y - 600.) / 28.) as usize * cols as usize + ((p.x - 72.) / width) as usize;
+                if i < count {
+                    choice = Some(i);
+                }
+            }
+        }
+        if let Some(i) = choice {
+            if mode == Some(CommandMode::Menu) {
+                game.execute_map_command(i);
+            } else {
+                game.select_map_tactic(i);
+            }
+        }
+        return;
+    }
+    for (key, dx, dy) in [
+        (KeyCode::ArrowLeft, -1, 0),
+        (KeyCode::ArrowRight, 1, 0),
+        (KeyCode::ArrowUp, 0, -1),
+        (KeyCode::ArrowDown, 0, 1),
+    ] {
+        if keys.just_pressed(key) {
+            game.cursor_step(dx, dy);
+            return;
+        }
+    }
+    if keys.just_pressed(KeyCode::Enter) {
+        game.focus_confirm(game.cursor);
+        return;
+    }
+    if let Some(p) = pointer {
+        if let Some(pos) = board_position(game, p) {
+            game.focus_confirm(pos);
+        } else if (670. ..700.).contains(&p.y) && (700. ..888.).contains(&p.x) {
+            let (dx, dy) = match ((p.x - 700.) / 47.) as usize {
+                0 => (-1, 0),
+                1 => (1, 0),
+                2 => (0, -1),
+                _ => (0, 1),
+            };
+            game.cursor_step(dx, dy);
+        }
+    }
+}
+
 fn input(
     mut game: ResMut<Game>,
     mut audio: ResMut<AudioOptions>,
@@ -157,6 +283,10 @@ fn input(
         {
             game.leave_practice();
         }
+        return;
+    }
+    if game.command_mode.is_some() {
+        map_command_input(&mut game, &keys, pointer);
         return;
     }
     if game.review_open {
@@ -378,26 +508,32 @@ fn input(
     }
     if let Some(p) = pointer {
         if (670. ..700.).contains(&p.y) && (700. ..888.).contains(&p.x) {
-            match ((p.x - 700.) / 47.) as usize {
-                0 => game.camera.0 = game.camera.0.saturating_sub(3),
-                1 => game.camera.0 = (game.camera.0 + 3).min(12),
-                2 => game.camera.1 = game.camera.1.saturating_sub(3),
-                _ => game.camera.1 = (game.camera.1 + 3).min(8),
-            }
+            let (dx, dy) = match ((p.x - 700.) / 47.) as usize {
+                0 => (-1, 0),
+                1 => (1, 0),
+                2 => (0, -1),
+                _ => (0, 1),
+            };
+            game.cursor_step(dx, dy);
             return;
         }
     }
-    if keys.just_pressed(KeyCode::ArrowLeft) {
-        game.camera.0 = game.camera.0.saturating_sub(3);
+    for (key, dx, dy) in [
+        (KeyCode::ArrowLeft, -1, 0),
+        (KeyCode::ArrowRight, 1, 0),
+        (KeyCode::ArrowUp, 0, -1),
+        (KeyCode::ArrowDown, 0, 1),
+    ] {
+        if keys.just_pressed(key) {
+            game.cursor_step(dx, dy);
+            return;
+        }
     }
-    if keys.just_pressed(KeyCode::ArrowRight) {
-        game.camera.0 = (game.camera.0 + 3).min(12);
-    }
-    if keys.just_pressed(KeyCode::ArrowUp) {
-        game.camera.1 = game.camera.1.saturating_sub(3);
-    }
-    if keys.just_pressed(KeyCode::ArrowDown) {
-        game.camera.1 = (game.camera.1 + 3).min(8);
+    if keys.just_pressed(KeyCode::Enter) && !game.is_walking() && game.won.is_none() && !game.drawn
+    {
+        let pos = game.cursor;
+        game.focus_confirm(pos);
+        return;
     }
     if keys.just_pressed(KeyCode::KeyB) {
         game.start_practice();
@@ -445,7 +581,7 @@ fn input(
             let col = ((pos.x - 72.) / 68.) as usize;
             let row = ((pos.y - 108.) / 60.) as usize;
             let pos = (row + game.camera.1) * game.data.width + col + game.camera.0;
-            game.click(pos);
+            game.focus_confirm(pos);
         } else if (600. ..656.).contains(&pos.y) && (72. ..888.).contains(&pos.x) {
             let button = ((pos.x - 72.) / 104.) as usize;
             if pos.x >= 712. {
@@ -1078,7 +1214,11 @@ fn draw(
     label(&mut commands, game.production_status(), 72., 90., 12.);
     let board = panel(&mut commands, 70., 106., 820., 484., "#142b29");
     commands.entity(board).insert(GlobalZIndex(-2));
-    let reachable = game.selected.map(|id| game.reachable(id));
+    let reachable = if game.command_mode == Some(CommandMode::Move) || game.command_mode.is_none() {
+        game.selected.map(|id| game.reachable(id))
+    } else {
+        None
+    };
     for row in 0..8 {
         for col in 0..12 {
             let pos = (row + game.camera.1) * game.data.width + col + game.camera.0;
@@ -1119,6 +1259,16 @@ fn draw(
                 commands.entity(tile).insert(BackgroundColor(
                     Srgba::hex(color).unwrap().with_alpha(alpha).into(),
                 ));
+            }
+            if pos == game.cursor {
+                for (dx, dy, w, h) in [
+                    (0., 0., 66., 2.),
+                    (0., 56., 66., 2.),
+                    (0., 0., 2., 58.),
+                    (64., 0., 2., 58.),
+                ] {
+                    panel(&mut commands, x + dx, y + dy, w, h, "#ffe38a");
+                }
             }
             if !site.is_empty() {
                 let (owner, color) = match game.owner[pos] {
@@ -1206,7 +1356,50 @@ fn draw(
             label(&mut commands, "俯".into(), x + 53., y + 16., 12.);
         }
     }
-    if game.pending.is_some() {
+    if game.command_mode == Some(CommandMode::Menu) {
+        for (i, command) in game.map_commands().into_iter().enumerate() {
+            let x = 72. + (i % 3) as f32 * 272.;
+            let y = 600. + (i / 3) as f32 * 28.;
+            panel(
+                &mut commands,
+                x,
+                y,
+                266.,
+                26.,
+                if i == game.command_index {
+                    "#42654d"
+                } else {
+                    "#263d43"
+                },
+            );
+            label(
+                &mut commands,
+                format!("[{}] {}", i + 1, command_label(command)),
+                x + 8.,
+                y + 2.,
+                17.,
+            );
+        }
+    } else if matches!(
+        game.command_mode,
+        Some(
+            CommandMode::Move | CommandMode::Attack | CommandMode::Duel | CommandMode::TacticTarget
+        )
+    ) {
+        panel(&mut commands, 72., 600., 816., 56., "#263d43");
+        let hint = match game.command_mode {
+            Some(CommandMode::Move) => "選擇高亮地格",
+            Some(CommandMode::Attack | CommandMode::Duel) => "選擇相鄰敵軍",
+            _ => "選擇計謀目標",
+        };
+        label(
+            &mut commands,
+            format!("{}　[Enter] 確認　[Esc] 取消", hint),
+            82.,
+            614.,
+            18.,
+        );
+    } else if game.pending.is_some() {
         for (x, title) in [
             (72., "[A] 普通攻擊"),
             (340., "[D] 單挑"),
@@ -1226,7 +1419,9 @@ fn draw(
                 y,
                 158.,
                 26.,
-                if game.tactic_choice == Some(index) {
+                if game.tactic_choice == Some(index)
+                    || (game.command_mode == Some(CommandMode::Tactics) && game.command_index == i)
+                {
                     "#42654d"
                 } else {
                     "#263d43"
@@ -1294,7 +1489,7 @@ fn draw(
         panel(&mut commands, x, 670., 44., 29., "#263d43");
         label(&mut commands, title.into(), x + 12., 670., 18.);
     }
-    if game.tactics_actor.is_none() {
+    if game.tactics_actor.is_none() && game.command_mode.is_none() {
         panel(&mut commands, 520., 670., 165., 29., "#263d43");
         label(&mut commands, "[M] 計謀".into(), 530., 670., 16.);
     } else {

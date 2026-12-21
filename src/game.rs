@@ -205,6 +205,30 @@ pub struct Game {
     pub review_open: bool,
     pub review_index: usize,
     entry_roster: Vec<Progress>,
+    pub cursor: usize,
+    pub command_mode: Option<CommandMode>,
+    pub command_index: usize,
+    preview_origin: Option<(usize, usize, usize)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MapCommand {
+    Move,
+    Attack,
+    Duel,
+    Tactics,
+    Supply,
+    Wait,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CommandMode {
+    Menu,
+    Move,
+    Attack,
+    Duel,
+    Tactics,
+    TacticTarget,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -348,7 +372,12 @@ impl Game {
             review_open: false,
             review_index: 0,
             entry_roster: vec![Progress::default(); roster_size],
+            cursor: 0,
+            command_mode: None,
+            command_index: 0,
+            preview_origin: None,
         };
+        game.cursor = game.data.bases[0] + 1;
         for side in 0..2 {
             let base = game.data.bases[side];
             game.owner[base] = Some(side);
@@ -820,6 +849,7 @@ impl Game {
             || self.pending.is_some()
             || self.tactics_actor.is_some()
             || !self.decision_queue.is_empty()
+            || self.command_mode.is_some()
         {
             self.message = "請返回地圖並完成目前操作後存檔".into();
             return;
@@ -1005,6 +1035,10 @@ impl Game {
         self.drawn = s.drawn;
         self.rng = s.rng;
         self.selected = None;
+        self.command_mode = None;
+        self.preview_origin = None;
+        self.command_index = 0;
+        self.cursor = self.data.bases[0] + 1;
         self.pending = None;
         self.tactics_actor = None;
         self.tactic_choice = None;
@@ -1235,6 +1269,227 @@ impl Game {
         }
         costs[unit.pos] = u16::MAX;
         costs
+    }
+
+    pub fn cursor_step(&mut self, dx: i32, dy: i32) {
+        let w = self.data.width as i32;
+        let h = self.data.height as i32;
+        let x = ((self.cursor as i32 % w) + dx).clamp(0, w - 1) as usize;
+        let y = ((self.cursor as i32 / w) + dy).clamp(0, h - 1) as usize;
+        self.focus_cursor(y * w as usize + x);
+    }
+
+    pub fn focus_cursor(&mut self, pos: usize) {
+        if pos >= self.owner.len() {
+            return;
+        }
+        self.cursor = pos;
+        let x = pos % self.data.width;
+        let y = pos / self.data.width;
+        if x < self.camera.0 {
+            self.camera.0 = x;
+        }
+        if x >= self.camera.0 + 12 {
+            self.camera.0 = (x + 1 - 12).min(12);
+        }
+        if y < self.camera.1 {
+            self.camera.1 = y;
+        }
+        if y >= self.camera.1 + 8 {
+            self.camera.1 = (y + 1 - 8).min(8);
+        }
+    }
+
+    pub fn map_commands(&self) -> Vec<MapCommand> {
+        let Some(id) = self.selected else {
+            return Vec::new();
+        };
+        let u = &self.units[id];
+        if u.moved || u.kind == 3 {
+            return Vec::new();
+        }
+        let mut options = Vec::new();
+        if self.preview_origin.is_none() {
+            options.push(MapCommand::Move);
+        }
+        if self
+            .units
+            .iter()
+            .any(|e| e.side != u.side && self.distance(e.pos, u.pos) == 1)
+        {
+            options.push(MapCommand::Attack);
+            options.push(MapCommand::Duel);
+        }
+        options.push(MapCommand::Tactics);
+        if self.owner[u.pos] == Some(u.side) {
+            options.push(MapCommand::Supply);
+        }
+        options.push(MapCommand::Wait);
+        options
+    }
+
+    pub fn focus_confirm(&mut self, pos: usize) {
+        if pos >= self.owner.len() {
+            return;
+        }
+        self.focus_cursor(pos);
+        match self.command_mode {
+            None => {
+                if self.data.barracks.contains(&pos) && self.owner[pos] == Some(0) {
+                    self.selected_barracks = Some(pos);
+                }
+                if let Some(id) = self
+                    .units
+                    .iter()
+                    .position(|u| u.pos == pos && u.side == 0 && !u.moved && u.kind != 3)
+                {
+                    self.selected = Some(id);
+                    self.command_mode = Some(CommandMode::Menu);
+                    self.command_index = 0;
+                } else {
+                    self.selected = None;
+                    if !self.units.iter().any(|u| u.pos == pos && u.side == 0) {
+                        self.click(pos);
+                    }
+                }
+            }
+            Some(CommandMode::Move) => {
+                let Some(id) = self.selected else {
+                    return;
+                };
+                if self.reachable(id)[pos] == u16::MAX
+                    || self
+                        .units
+                        .iter()
+                        .enumerate()
+                        .any(|(i, u)| i != id && u.pos == pos)
+                {
+                    return;
+                }
+                if pos != self.units[id].pos {
+                    self.preview_origin = Some((id, self.units[id].pos, pos));
+                    self.units[id].pos = pos;
+                    self.units[id].visual_pos = Vec2::new(
+                        (pos % self.data.width) as f32,
+                        (pos / self.data.width) as f32,
+                    );
+                }
+                self.command_mode = Some(CommandMode::Menu);
+                self.command_index = 0;
+            }
+            Some(CommandMode::Attack | CommandMode::Duel) => {
+                let Some(id) = self.selected else {
+                    return;
+                };
+                let Some(enemy) = self.units.iter().position(|u| {
+                    u.pos == pos && u.side != 0 && self.distance(self.units[id].pos, pos) == 1
+                }) else {
+                    return;
+                };
+                let duel = self.command_mode == Some(CommandMode::Duel);
+                self.finish_map_command();
+                if self.won.is_some() {
+                    return;
+                }
+                if duel {
+                    self.pending = Some((id, enemy));
+                    self.duel_action();
+                } else {
+                    self.normal_attack(id, enemy);
+                }
+            }
+            Some(CommandMode::TacticTarget) => {
+                let (Some(actor), Some(choice), Some(target)) = (
+                    self.tactics_actor,
+                    self.tactic_choice,
+                    self.units.iter().position(|u| u.pos == pos),
+                ) else {
+                    return;
+                };
+                if self.cast_tactic(actor, target, choice) {
+                    self.finish_map_command();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn finish_map_command(&mut self) {
+        if let Some((_, _, pos)) = self.preview_origin.take() {
+            self.capture(0, pos);
+        }
+        self.command_mode = None;
+        self.command_index = 0;
+        self.selected = None;
+        self.tactics_actor = None;
+        self.tactic_choice = None;
+    }
+
+    pub fn execute_map_command(&mut self, index: usize) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let Some(command) = self.map_commands().get(index).copied() else {
+            return;
+        };
+        self.command_index = 0;
+        match command {
+            MapCommand::Move => self.command_mode = Some(CommandMode::Move),
+            MapCommand::Attack => self.command_mode = Some(CommandMode::Attack),
+            MapCommand::Duel => self.command_mode = Some(CommandMode::Duel),
+            MapCommand::Tactics => {
+                self.open_tactics();
+                self.command_mode = Some(CommandMode::Tactics);
+            }
+            MapCommand::Supply => {
+                if self.replenish_unit(id) {
+                    self.finish_map_command();
+                }
+            }
+            MapCommand::Wait => {
+                self.units[id].moved = true;
+                self.finish_map_command();
+                self.message = "部隊待機".into();
+            }
+        }
+    }
+
+    pub fn command_cancel(&mut self) {
+        match self.command_mode {
+            Some(CommandMode::Menu) => {
+                if let Some((id, pos, _)) = self.preview_origin.take() {
+                    self.units[id].pos = pos;
+                    self.units[id].visual_pos = Vec2::new(
+                        (pos % self.data.width) as f32,
+                        (pos / self.data.width) as f32,
+                    );
+                    self.focus_cursor(pos);
+                } else {
+                    self.command_mode = None;
+                    self.selected = None;
+                    return;
+                }
+                self.command_mode = Some(CommandMode::Menu);
+            }
+            Some(CommandMode::TacticTarget) => {
+                self.tactic_choice = None;
+                self.command_mode = Some(CommandMode::Tactics);
+            }
+            Some(_) => {
+                self.tactics_actor = None;
+                self.tactic_choice = None;
+                self.command_mode = Some(CommandMode::Menu);
+            }
+            None => {}
+        }
+        self.command_index = 0;
+    }
+
+    pub fn select_map_tactic(&mut self, index: usize) {
+        self.choose_tactic(index);
+        if self.tactic_choice.is_some() {
+            self.command_mode = Some(CommandMode::TacticTarget);
+        }
     }
 
     pub fn click(&mut self, pos: usize) {
@@ -1953,6 +2208,7 @@ impl Game {
             || self.won.is_some()
             || self.drawn
             || !self.decision_queue.is_empty()
+            || self.command_mode.is_some()
         {
             return;
         }
@@ -2125,6 +2381,82 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn select_map_command(game: &mut Game, command: MapCommand) {
+        let index = game
+            .map_commands()
+            .iter()
+            .position(|&c| c == command)
+            .unwrap();
+        game.execute_map_command(index);
+    }
+
+    #[test]
+    fn map_cursor_and_move_preview_can_be_cancelled_without_capture() {
+        let mut game = Game::default();
+        let start = game.units[1].pos;
+        let dest = start + game.data.width;
+        game.focus_confirm(start);
+        assert_eq!(game.command_mode, Some(CommandMode::Menu));
+        select_map_command(&mut game, MapCommand::Move);
+        let owner = game.owner[dest];
+        game.focus_confirm(dest);
+        assert_eq!(game.units[1].pos, dest);
+        assert_eq!(game.owner[dest], owner);
+        assert!(!game.units[1].moved);
+        game.command_cancel();
+        assert_eq!(game.units[1].pos, start);
+        assert_eq!(game.command_mode, Some(CommandMode::Menu));
+        game.command_cancel();
+        assert!(game.command_mode.is_none());
+        game.focus_cursor(383);
+        assert_eq!(game.camera, (12, 8));
+        game.cursor_step(1, 1);
+        assert_eq!(game.cursor, 383);
+    }
+
+    #[test]
+    fn map_move_then_attack_or_wait_commits_once() {
+        let mut game = Game::default();
+        let start = game.units[1].pos;
+        let dest = start + game.data.width;
+        let enemy = dest + 1;
+        game.units[3].pos = enemy;
+        game.focus_confirm(start);
+        select_map_command(&mut game, MapCommand::Move);
+        game.focus_confirm(dest);
+        select_map_command(&mut game, MapCommand::Attack);
+        game.focus_confirm(enemy);
+        assert!(game.command_mode.is_none());
+        assert!(game.units[1].moved);
+        assert!(game.units[3].soldiers < game.attributes(1, game.units[3].kind, 1).capacity);
+        let mut game = Game::default();
+        let start = game.units[1].pos;
+        let dest = start + game.data.width;
+        game.focus_confirm(start);
+        select_map_command(&mut game, MapCommand::Move);
+        game.focus_confirm(dest);
+        select_map_command(&mut game, MapCommand::Wait);
+        assert!(game.units[1].moved);
+        assert_eq!(game.units[1].pos, dest);
+    }
+
+    #[test]
+    fn map_tactics_can_target_self_after_moving() {
+        let mut game = Game::default();
+        let start = game.units[1].pos;
+        let dest = start + game.data.width;
+        game.units[1].hp = 1;
+        game.focus_confirm(start);
+        select_map_command(&mut game, MapCommand::Move);
+        game.focus_confirm(dest);
+        select_map_command(&mut game, MapCommand::Tactics);
+        game.select_map_tactic(4);
+        assert_eq!(game.command_mode, Some(CommandMode::TacticTarget));
+        game.focus_confirm(dest);
+        assert!(game.units[1].hp > 1 && game.units[1].moved);
+        assert!(game.command_mode.is_none());
+    }
 
     fn example_record(choice: i32, grade: u8, missions: usize) -> crate::campaign::StageRecord {
         crate::campaign::StageRecord {
