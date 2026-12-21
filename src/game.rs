@@ -1,6 +1,6 @@
 use crate::battle::{Arena, Controls, Mode, Rules, Scene};
 use bevy::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, collections::BinaryHeap};
 
 #[derive(Deserialize)]
@@ -50,6 +50,23 @@ pub struct Map {
     pub attributes: Vec<Vec<Attributes>>,
     growth: Growth,
     pub tactics: Vec<Tactic>,
+    supply: SupplyRules,
+}
+
+#[derive(Deserialize)]
+struct SupplyRules {
+    rest_turns: u32,
+    soldier_block: u32,
+    funds_per_block: u32,
+    food_per_block: u32,
+    city_percent: u32,
+    barracks_percent: u32,
+    base_percent: u32,
+    city_heal: u32,
+    barracks_heal: u32,
+    base_heal: u32,
+    base_mp: u32,
+    city_mp: u32,
 }
 
 #[derive(Deserialize)]
@@ -80,7 +97,7 @@ struct Growth {
     capacity: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Progress {
     pub level: u32,
     pub exp: u32,
@@ -91,14 +108,18 @@ impl Default for Progress {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Unit {
     pub side: usize,
     pub pos: usize,
     pub kind: usize,
     pub hp: u32,
     pub moved: bool,
+    #[serde(skip)]
     pub visual_pos: Vec2,
+    #[serde(skip)]
     pub walk_clock: f32,
+    #[serde(skip)]
     pub route: Vec<Vec2>,
     pub progress: Progress,
     pub soldiers: u32,
@@ -111,7 +132,7 @@ pub struct Unit {
     pub defense_buff: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 struct Order {
     side: usize,
     site: usize,
@@ -144,6 +165,25 @@ pub struct Game {
     roster: [[Progress; 5]; 2],
     pub tactics_actor: Option<usize>,
     pub tactic_choice: Option<usize>,
+    rng: u32,
+    rest_until: [[u32; 5]; 2],
+    pub load_armed: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SaveData {
+    version: u32,
+    units: Vec<Unit>,
+    owner: Vec<Option<usize>>,
+    funds: [u32; 2],
+    food: [u32; 2],
+    queue: Vec<Order>,
+    roster: [[Progress; 5]; 2],
+    rest_until: [[u32; 5]; 2],
+    round: u32,
+    difficulty: usize,
+    won: Option<usize>,
+    drawn: bool,
     rng: u32,
 }
 
@@ -208,6 +248,8 @@ impl Default for Game {
             tactics_actor: None,
             tactic_choice: None,
             rng: 1234567,
+            rest_until: [[0; 5]; 2],
+            load_armed: false,
         };
         for side in 0..2 {
             let base = game.data.bases[side];
@@ -222,6 +264,126 @@ impl Default for Game {
 }
 
 impl Game {
+    fn snapshot(&self) -> SaveData {
+        SaveData {
+            version: 1,
+            units: self.units.clone(),
+            owner: self.owner.clone(),
+            funds: self.funds,
+            food: self.food,
+            queue: self.queue.clone(),
+            roster: self.roster,
+            rest_until: self.rest_until,
+            round: self.round,
+            difficulty: self.difficulty,
+            won: self.won,
+            drawn: self.drawn,
+            rng: self.rng,
+        }
+    }
+
+    pub fn save_game(&mut self) {
+        if self.arena.is_some()
+            || self.is_walking()
+            || self.pending.is_some()
+            || self.tactics_actor.is_some()
+        {
+            self.message = "請返回地圖並完成目前操作後存檔".into();
+            return;
+        }
+        let data = self.snapshot();
+        let result = serde_json::to_string(&data)
+            .map_err(|e| e.to_string())
+            .and_then(|json| crate::save::write(&json));
+        self.message = match result {
+            Ok(()) => "存檔成功".into(),
+            Err(e) => format!("存檔失敗　{e}"),
+        };
+    }
+
+    pub fn load_game(&mut self) {
+        if self.arena.is_some() || self.is_walking() {
+            return;
+        }
+        if !self.load_armed {
+            self.load_armed = true;
+            self.message = "讀檔會取代目前進度，再按 O 確認".into();
+            return;
+        }
+        self.load_armed = false;
+        let result = crate::save::read().and_then(|json| self.restore_game(&json));
+        self.message = match result {
+            Ok(()) => "讀檔成功".into(),
+            Err(e) => format!("讀檔失敗　{e}"),
+        };
+    }
+
+    fn restore_game(&mut self, json: &str) -> Result<(), String> {
+        let mut s: SaveData = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let size = self.data.width * self.data.height;
+        if s.version != 1
+            || s.owner.len() != size
+            || s.round == 0
+            || s.difficulty >= self.data.commanders.len()
+            || s.won.is_some_and(|side| side > 1)
+            || s.owner.iter().flatten().any(|&side| side > 1)
+            || s.units.iter().any(|u| {
+                u.side > 1
+                    || u.kind >= 5
+                    || u.pos >= size
+                    || !(1..=99).contains(&u.progress.level)
+                    || u.progress.exp >= 100
+                    || u.hp == 0
+                    || u.soldiers == 0
+            })
+            || s.queue
+                .iter()
+                .any(|o| o.side > 1 || o.kind >= 5 || !self.data.barracks.contains(&o.site))
+            || s.roster
+                .iter()
+                .flatten()
+                .any(|p| !(1..=99).contains(&p.level) || p.exp >= 100)
+        {
+            return Err("存檔格式或資料無效".into());
+        }
+        let mut positions = std::collections::HashSet::new();
+        if s.units.iter().any(|u| !positions.insert(u.pos)) {
+            return Err("部隊位置重複".into());
+        }
+        for u in &mut s.units {
+            u.visual_pos = Vec2::new(
+                (u.pos % self.data.width) as f32,
+                (u.pos / self.data.width) as f32,
+            );
+            u.route.clear();
+        }
+        self.units = s.units;
+        self.owner = s.owner;
+        self.funds = s.funds;
+        self.food = s.food;
+        self.queue = s.queue;
+        self.roster = s.roster;
+        self.rest_until = s.rest_until;
+        self.round = s.round;
+        self.difficulty = s.difficulty;
+        self.won = s.won;
+        self.drawn = s.drawn;
+        self.rng = s.rng;
+        self.selected = None;
+        self.pending = None;
+        self.tactics_actor = None;
+        self.tactic_choice = None;
+        self.inspected = None;
+        self.selected_barracks = self
+            .data
+            .barracks
+            .iter()
+            .copied()
+            .find(|&p| self.owner[p] == Some(0));
+        self.camera = (0, 4);
+        self.load_armed = false;
+        Ok(())
+    }
     pub fn character_name(&self, side: usize, kind: usize) -> &str {
         if side == 0 {
             &self.data.units[kind].name
@@ -605,7 +767,7 @@ impl Game {
         self.message = format!("{name}　{}", if success { "成功" } else { "失敗" });
         if success && self.units[target].soldiers == 0 {
             self.award(actor, 50);
-            self.units.remove(target);
+            self.retire(target);
         }
         self.tactics_actor = None;
         self.tactic_choice = None;
@@ -640,6 +802,62 @@ impl Game {
         if let Some((a, b)) = self.pending.take() {
             self.normal_attack(a, b);
         }
+    }
+
+    fn retire(&mut self, id: usize) {
+        let unit = self.units.remove(id);
+        if unit.kind < 3 {
+            self.roster[unit.side][unit.kind] = unit.progress;
+            self.rest_until[unit.side][unit.kind] = self.round + self.data.supply.rest_turns;
+        }
+        self.selected = None;
+    }
+
+    pub fn replenish(&mut self) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        self.replenish_unit(id);
+    }
+
+    fn replenish_unit(&mut self, id: usize) -> bool {
+        let u = &self.units[id];
+        let side = u.side;
+        if u.moved || u.kind == 3 || self.owner[u.pos] != Some(side) {
+            if side == 0 {
+                self.message = "請選擇己方據點內尚未行動的部隊".into();
+            }
+            return false;
+        }
+        let s = &self.data.supply;
+        let percent = if self.data.bases.contains(&u.pos) {
+            s.base_percent
+        } else if self.data.barracks.contains(&u.pos) {
+            s.barracks_percent
+        } else if self.data.cities.contains(&u.pos) {
+            s.city_percent
+        } else {
+            0
+        };
+        let cap = self.attributes(u.side, u.kind, u.progress.level).capacity;
+        let amount = (cap * percent / 100).min(cap.saturating_sub(u.soldiers));
+        let blocks = amount.div_ceil(s.soldier_block);
+        let funds = blocks * s.funds_per_block;
+        let food = blocks * s.food_per_block;
+        if amount == 0 || self.funds[side] < funds || self.food[side] < food {
+            if side == 0 {
+                self.message = "無需補兵或軍費／糧草不足".into();
+            }
+            return false;
+        }
+        self.funds[side] -= funds;
+        self.food[side] -= food;
+        self.units[id].soldiers += amount;
+        self.units[id].moved = true;
+        if side == 0 {
+            self.message = format!("補充 {amount} 兵力　軍費 −{funds}　糧草 −{food}");
+        }
+        true
     }
 
     pub fn damage(&self, a: usize, b: usize, retaliation: bool) -> u32 {
@@ -687,7 +905,11 @@ impl Game {
             self.capture(side, target);
         }
         self.message = format!("普通攻擊　敵軍損失 {loss}　我軍損失 {counter}");
-        self.units.retain(|u| u.soldiers > 0);
+        for id in (0..self.units.len()).rev() {
+            if self.units[id].soldiers == 0 {
+                self.retire(id);
+            }
+        }
     }
 
     fn advance(&mut self, id: usize, pos: usize) {
@@ -794,7 +1016,7 @@ impl Game {
     }
 
     pub fn mode_at(&self, _pos: usize) -> Mode {
-        Mode::Overhead
+        self.mode
     }
 
     pub fn tick_battle(&mut self, dt: f32, controls: Controls) {
@@ -833,7 +1055,11 @@ impl Game {
             self.units[attacker].route.clear();
             self.capture(side, pos);
         }
-        self.units.retain(|unit| unit.hp > 0);
+        for id in (0..self.units.len()).rev() {
+            if self.units[id].hp == 0 {
+                self.retire(id);
+            }
+        }
         if self.won.is_none() {
             self.message = if hp.contains(&0) {
                 format!("單挑結束　蜀軍體力 {}／魏軍體力 {}", hp[0], hp[1])
@@ -908,6 +1134,12 @@ impl Game {
         let Some(model) = self.data.units.get(kind) else {
             return false;
         };
+        if self.rest_until[side][kind] > 0 {
+            if side == 0 {
+                self.message = "武將正在休養，完成後返回主城".into();
+            }
+            return false;
+        }
         if kind != 4
             && (self.units.iter().any(|u| u.side == side && u.kind == kind)
                 || self.queue.iter().any(|o| o.side == side && o.kind == kind))
@@ -978,15 +1210,26 @@ impl Game {
         let (funds, food) = self.income(side);
         self.funds[side] += funds;
         self.food[side] += food;
-        let max_mp: Vec<u32> = self
+        let maxima: Vec<Attributes> = self
             .units
             .iter()
-            .map(|u| self.attributes(u.side, u.kind, u.progress.level).mp)
+            .map(|u| self.attributes(u.side, u.kind, u.progress.level))
             .collect();
         for (index, unit) in self.units.iter_mut().enumerate() {
             if unit.side == side {
                 unit.moved = unit.stunned_until != 0 && self.round <= unit.stunned_until;
-                unit.mp = (unit.mp + 5).min(max_mp[index]);
+                let owned = self.owner[unit.pos] == Some(side);
+                let (heal, mp) = if owned && self.data.bases.contains(&unit.pos) {
+                    (self.data.supply.base_heal, self.data.supply.base_mp)
+                } else if owned && self.data.cities.contains(&unit.pos) {
+                    (self.data.supply.city_heal, self.data.supply.city_mp)
+                } else if owned && self.data.barracks.contains(&unit.pos) {
+                    (self.data.supply.barracks_heal, 5)
+                } else {
+                    (0, 5)
+                };
+                unit.hp = (unit.hp + maxima[index].hp * heal / 100).min(maxima[index].hp);
+                unit.mp = (unit.mp + mp).min(maxima[index].mp);
                 if self.round >= unit.buff_until {
                     unit.attack_buff = false;
                     unit.defense_buff = false;
@@ -1011,6 +1254,21 @@ impl Game {
                 index += 1;
             }
         }
+        for kind in 0..3 {
+            let until = self.rest_until[side][kind];
+            if until == 0 || self.round < until {
+                continue;
+            }
+            let count = self.units.iter().filter(|u| u.side == side).count()
+                + self.queue.iter().filter(|o| o.side == side).count();
+            if count >= self.data.limit {
+                continue;
+            }
+            if let Some(pos) = self.deployment_slot(self.data.bases[side]) {
+                self.rest_until[side][kind] = 0;
+                self.spawn(side, pos, kind, true);
+            }
+        }
     }
 
     pub fn end_turn(&mut self) {
@@ -1029,6 +1287,11 @@ impl Game {
             .iter()
             .position(|unit| unit.side == 1 && !unit.moved)
         {
+            let u = &self.units[id];
+            let capacity = self.attributes(u.side, u.kind, u.progress.level).capacity;
+            if u.soldiers < capacity * 7 / 10 && self.replenish_unit(id) {
+                continue;
+            }
             let tactic_target = self
                 .units
                 .iter()
@@ -1158,6 +1421,56 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supply_costs_resources_and_consumes_action() {
+        let mut game = Game::default();
+        let city = game.data.starting_cities[0];
+        game.units[1].pos = city;
+        game.units[1].soldiers = 900;
+        game.selected = Some(1);
+        game.replenish();
+        assert_eq!(game.units[1].soldiers, 1020);
+        assert_eq!((game.funds[0], game.food[0]), (280, 110));
+        assert!(game.units[1].moved);
+        game.replenish();
+        assert_eq!(game.units[1].soldiers, 1020);
+    }
+
+    #[test]
+    fn defeated_general_returns_after_rest_with_progress() {
+        let mut game = Game::default();
+        game.award(1, 120);
+        game.retire(1);
+        assert!(!game.order_at(0, game.data.starting_barracks[0], 0));
+        game.begin(0);
+        assert!(!game.units.iter().any(|u| u.side == 0 && u.kind == 0));
+        game.round = 4;
+        game.begin(0);
+        let u = game
+            .units
+            .iter()
+            .find(|u| u.side == 0 && u.kind == 0)
+            .unwrap();
+        assert_eq!((u.progress.level, u.progress.exp), (2, 20));
+        assert!(u.moved);
+    }
+
+    #[test]
+    fn snapshot_round_trip_and_reject_invalid_data() {
+        let mut game = Game::default();
+        game.award(1, 125);
+        game.units[1].soldiers = 800;
+        game.order(0, 4);
+        let json = serde_json::to_string(&game.snapshot()).unwrap();
+        let mut restored = Game::default();
+        restored.restore_game(&json).unwrap();
+        assert_eq!(restored.units[1].soldiers, 800);
+        assert_eq!(restored.units[1].progress.level, 2);
+        assert_eq!(restored.queue.len(), 1);
+        assert!(restored.restore_game("{}").is_err());
+        assert_eq!(restored.units[1].soldiers, 800);
+    }
 
     #[test]
     fn tactics_spend_mp_and_action_and_apply_friendly_buff() {
@@ -1363,7 +1676,8 @@ mod tests {
         game.units[2].moved = true;
         game.advance(3, game.units[1].pos);
         game.finish_battle([23, 0]);
-        assert_eq!(game.funds[1], 200);
+        assert_eq!(game.funds[1], 300);
+        assert_eq!(game.rest_until[1][0], 4);
         assert_eq!(game.round, 2);
         assert_eq!(game.units[1].hp, 23);
     }

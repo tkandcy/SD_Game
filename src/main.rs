@@ -1,5 +1,6 @@
 mod battle;
 mod game;
+mod save;
 
 use battle::Controls;
 use bevy::prelude::*;
@@ -159,6 +160,25 @@ fn input(
             game.cancel_action();
         }
         return;
+    }
+    let header_button = pointer.filter(|p| (20. ..60.).contains(&p.y)).map(|p| p.x);
+    if keys.just_pressed(KeyCode::KeyV) || header_button.is_some_and(|x| (320. ..400.).contains(&x))
+    {
+        game.save_game();
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyO) || header_button.is_some_and(|x| (400. ..480.).contains(&x))
+    {
+        game.load_game();
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyP) || header_button.is_some_and(|x| (480. ..560.).contains(&x))
+    {
+        game.replenish();
+        return;
+    }
+    if pointer.is_some() {
+        game.load_armed = false;
     }
     if game.tactics_actor.is_some() {
         if keys.just_pressed(KeyCode::Escape)
@@ -404,13 +424,10 @@ fn draw(
         return;
     }
     label(&mut commands, "三國爭鋒".into(), 72., 20., 30.);
-    label(
-        &mut commands,
-        format!("{}　[B] 試戰", game.mode.title()),
-        354.,
-        28.,
-        17.,
-    );
+    for (x, title) in [(320., "[V] 存檔"), (400., "[O] 讀檔"), (480., "[P] 補兵")] {
+        panel(&mut commands, x, 20., 76., 40., "#263d43");
+        label(&mut commands, title.into(), x + 4., 28., 15.);
+    }
     label(
         &mut commands,
         format!("[C] {}", game.data.commanders[game.difficulty].name),

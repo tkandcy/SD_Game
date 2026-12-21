@@ -357,5 +357,19 @@
       "range": 2,
       "effect": "move"
     }
-  ]
+  ],
+  "supply": {
+    "rest_turns": 3,
+    "soldier_block": 100,
+    "funds_per_block": 10,
+    "food_per_block": 5,
+    "city_percent": 10,
+    "barracks_percent": 25,
+    "base_percent": 30,
+    "city_heal": 10,
+    "barracks_heal": 5,
+    "base_heal": 20,
+    "base_mp": 20,
+    "city_mp": 10
+  }
 }

@@ -83,3 +83,7 @@ assets/weapons.json 的 combat 區段集中設定格距、爆炸半徑、扣血�
 推送至 main 後，.github/workflows/pages.yml 會使用 Cargo.lock 建置 release WebAssembly，檢查 /SD_Game/ 子目錄資源路徑，再部署至 GitHub Pages。首次建置需下載 Rust 依賴，之後沿用快取。亦可在 Actions 頁面手動執行 Deploy web game to GitHub Pages。部署失敗時保留上一次已上線版本。
 
 本機檢查 Pages 路徑可使用 trunk build --locked --public-url /SD_Game/，然後執行 python scripts/verify_web_build.py dist --base-path /SD_Game/。GitHub Pages 來源須設定為 GitHub Actions。
+
+## 補兵與存檔
+
+選中己方據點內部隊按 P 補兵。地圖按 V 存檔，按 O 兩次讀檔。Windows 存於 saves/quick.json，網頁存於瀏覽器本機空間。
