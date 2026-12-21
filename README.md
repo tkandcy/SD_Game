@@ -69,3 +69,11 @@ assets/weapons.json 的 combat 區段集中設定格距、爆炸半徑、扣血�
 光波閃避會計入方向、速度、剩餘射程、大小、牆壁與炸藥阻擋，並受反應延遲與閃避間隔限制。炸藥避險會預判飛向桶的光波、對桶蓄力的玩家及連鎖爆炸。高難度尋路亦避開仍未引爆的危險圈，逃離時檢查牆角與實體碰撞。預判瞄準只根據已觀察的玩家移動速度，沒有讀取未來輸入。
 
 四級參數集中在 assets/weapons.json 的 ai_difficulties。路徑最後一小步會精確到達，重算時略過可安全直達的格心，同時避免切入炸藥圈。
+
+## GitHub Pages 線上試玩與自動部署
+
+正式網址：https://tkandcy.github.io/SD_Game/
+
+推送至 main 後，.github/workflows/pages.yml 會使用 Cargo.lock 建置 release WebAssembly，檢查 /SD_Game/ 子目錄資源路徑，再部署至 GitHub Pages。首次建置需下載 Rust 依賴，之後沿用快取。亦可在 Actions 頁面手動執行 Deploy web game to GitHub Pages。部署失敗時保留上一次已上線版本。
+
+本機檢查 Pages 路徑可使用 trunk build --locked --public-url /SD_Game/，然後執行 python scripts/verify_web_build.py dist --base-path /SD_Game/。GitHub Pages 來源須設定為 GitHub Actions。

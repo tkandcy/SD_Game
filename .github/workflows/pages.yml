@@ -1,0 +1,81 @@
+name: Deploy web game to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+env:
+  CARGO_BUILD_JOBS: 2
+  RAYON_NUM_THREADS: 2
+  TRUNK_VERSION: 0.22.2
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust WebAssembly target
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+      - name: Cache Rust dependencies and build output
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: pages-${{ runner.os }}-rust-stable-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+      - name: Install pinned Trunk release
+        shell: bash
+        run: |
+          archive="trunk-x86_64-unknown-linux-gnu.tar.gz"
+          release="https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}"
+          curl --fail --location --retry 3 "$release/$archive" --output "$RUNNER_TEMP/$archive"
+          curl --fail --location --retry 3 "$release/$archive.sha256" --output "$RUNNER_TEMP/$archive.sha256"
+          expected=$(awk '{print $1}' "$RUNNER_TEMP/$archive.sha256")
+          echo "$expected  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          install "$RUNNER_TEMP/trunk" "$HOME/.cargo/bin/trunk"
+          trunk --version
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v6
+      - name: Build optimized web game
+        env:
+          SITE_BASE: ${{ steps.pages.outputs.base_path }}
+        run: |
+          trunk build --release --locked --public-url "${SITE_BASE}/"
+          touch dist/.nojekyll
+          python3 scripts/verify_web_build.py dist --base-path "${SITE_BASE}/"
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
