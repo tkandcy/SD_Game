@@ -159,6 +159,23 @@ fn input(
         }
         return;
     }
+    if game.review_open {
+        if keys.just_pressed(KeyCode::Escape)
+            || keys.just_pressed(KeyCode::F5)
+            || pointer.is_some_and(|p| (390. ..580.).contains(&p.x) && (610. ..670.).contains(&p.y))
+        {
+            game.review_open = false;
+        } else if keys.just_pressed(KeyCode::ArrowLeft)
+            || pointer.is_some_and(|p| (180. ..390.).contains(&p.x) && (610. ..670.).contains(&p.y))
+        {
+            game.move_review(false);
+        } else if keys.just_pressed(KeyCode::ArrowRight)
+            || pointer.is_some_and(|p| (580. ..780.).contains(&p.x) && (610. ..670.).contains(&p.y))
+        {
+            game.move_review(true);
+        }
+        return;
+    }
     if !game.decision_queue.is_empty() {
         if keys.just_pressed(KeyCode::Enter) {
             game.confirm_decision();
@@ -200,6 +217,12 @@ fn input(
         }
         return;
     }
+    if keys.just_pressed(KeyCode::F5)
+        || pointer.is_some_and(|p| (630. ..746.).contains(&p.x) && (68. ..100.).contains(&p.y))
+    {
+        game.open_review();
+        return;
+    }
     if (game.won.is_some() || game.drawn) && !game.result_dismissed {
         if keys.just_pressed(KeyCode::Escape)
             || pointer.is_some_and(|p| (660. ..820.).contains(&p.x) && (575. ..635.).contains(&p.y))
@@ -211,6 +234,8 @@ fn input(
             game.result_dismissed = true;
             if game.won == Some(0) && game.scenario + 1 < campaign::scenarios().len() {
                 game.next_scenario();
+            } else if game.won == Some(0) {
+                game.open_review();
             } else {
                 game.restart();
             }
@@ -538,6 +563,114 @@ fn scale_text(windows: Query<&Window>, mut labels: Query<(&BaseFontSize, &mut Te
     }
 }
 
+fn draw_review(commands: &mut Commands, game: &Game) {
+    panel(commands, 0., 0., 960., 720., "#142b29");
+    let (stages, ending) = if game.review_index == 0 {
+        (&game.run_records, game.current_ending())
+    } else {
+        let record = &game.ending_history[game.review_index - 1];
+        (&record.stages, Some(record.ending))
+    };
+    let title = if game.review_index == 0 {
+        "本次戰役回顧".into()
+    } else {
+        format!("已保存結局 {}　回顧", game.review_index)
+    };
+    label(commands, title, 180., 75., 30.);
+    if let Some(id) = ending {
+        let e = &campaign::endings()[id];
+        label(commands, e.name.clone(), 180., 130., 25.);
+        for (i, line) in e.text.iter().enumerate() {
+            label(commands, line.clone(), 180., 165. + i as f32 * 23., 16.);
+        }
+    } else {
+        label(commands, "完成各關後可查看結局。".into(), 180., 130., 19.);
+    }
+    for (i, stage) in stages.iter().enumerate() {
+        let y = 240. + i as f32 * 112.;
+        panel(commands, 180., y, 600., 102., "#263d43");
+        let scenario = &campaign::scenarios()[i];
+        if let Some(record) = stage {
+            label(
+                commands,
+                format!(
+                    "{}　{}　第 {} 回合",
+                    scenario.name,
+                    campaign::grade_name(record.grade),
+                    record.round
+                ),
+                195.,
+                y + 8.,
+                20.,
+            );
+            label(
+                commands,
+                format!("退場 {} 次　完成任務 {} 項", record.losses, record.missions),
+                195.,
+                y + 37.,
+                16.,
+            );
+            let choices: Vec<_> = record
+                .choices
+                .iter()
+                .enumerate()
+                .filter_map(|(id, &c)| {
+                    if c < 0 {
+                        return None;
+                    }
+                    scenario
+                        .decisions
+                        .get(id)?
+                        .choices
+                        .get(c as usize)
+                        .map(|v| v.name.as_str())
+                })
+                .collect();
+            label(
+                commands,
+                format!(
+                    "請示　{}",
+                    if choices.is_empty() {
+                        "無".into()
+                    } else {
+                        choices.join("、")
+                    }
+                ),
+                195.,
+                y + 62.,
+                15.,
+            );
+        } else {
+            label(
+                commands,
+                format!("{}　尚未記錄", scenario.name),
+                195.,
+                y + 20.,
+                20.,
+            );
+        }
+    }
+    for (x, text) in [
+        (180., "[←] 上一份"),
+        (390., "[Esc] 返回"),
+        (580., "[→] 下一份"),
+    ] {
+        panel(commands, x, 610., 200., 60., "#42654d");
+        label(commands, text.into(), x + 14., 625., 20.);
+    }
+    label(
+        commands,
+        format!(
+            "回顧 {}/{}",
+            game.review_index + 1,
+            game.ending_history.len() + 1
+        ),
+        72.,
+        680.,
+        14.,
+    );
+}
+
 fn draw_decision(commands: &mut Commands, game: &Game) {
     let id = game.decision_queue[0];
     let decision = &campaign::scenarios()[game.scenario].decisions[id];
@@ -762,8 +895,17 @@ fn draw_result(commands: &mut Commands, game: &Game) {
     );
     if game.won == Some(0) {
         label(commands, scenario.epilogue.clone(), 180., 325., 21.);
+        if let Some(id) = game.current_ending() {
+            let ending = &campaign::endings()[id];
+            label(commands, format!("結局　{}", ending.name), 180., 375., 24.);
+            for (i, line) in ending.text.iter().enumerate() {
+                label(commands, line.clone(), 180., 415. + i as f32 * 25., 18.);
+            }
+        }
     }
-    let action = if game.won == Some(0) && game.scenario + 1 < campaign::scenarios().len() {
+    let action = if game.current_ending().is_some() {
+        "[Enter] 結局回顧"
+    } else if game.won == Some(0) && game.scenario + 1 < campaign::scenarios().len() {
         "[Enter] 下一關"
     } else {
         "[Enter] 重玩本關"
@@ -863,6 +1005,10 @@ fn draw(
         draw_arena(&mut commands, arena, &assets);
         return;
     }
+    if game.review_open {
+        draw_review(&mut commands, &game);
+        return;
+    }
     if !game.decision_queue.is_empty() {
         draw_decision(&mut commands, &game);
         return;
@@ -883,6 +1029,8 @@ fn draw(
         draw_menu(&mut commands, &game);
         return;
     }
+    panel(&mut commands, 630., 70., 116., 30., "#263d43");
+    label(&mut commands, "[F5] 回顧".into(), 640., 74., 16.);
     label(&mut commands, "三國爭鋒".into(), 72., 20., 26.);
     panel(&mut commands, 185., 20., 125., 40., "#263d43");
     label(&mut commands, "[F2]戰役".into(), 186., 31., 9.);

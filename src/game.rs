@@ -200,6 +200,11 @@ pub struct Game {
     pub decision_choices: Vec<i32>,
     pub decision_queue: Vec<usize>,
     pub decision_selection: Option<usize>,
+    pub run_records: Vec<Option<crate::campaign::StageRecord>>,
+    pub ending_history: Vec<crate::campaign::EndingRecord>,
+    pub review_open: bool,
+    pub review_index: usize,
+    entry_roster: Vec<Progress>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -227,6 +232,10 @@ struct SaveData {
     decision_choices: Vec<i32>,
     #[serde(default)]
     decision_queue: Vec<usize>,
+    #[serde(default)]
+    run_records: Vec<Option<crate::campaign::StageRecord>>,
+    #[serde(default)]
+    entry_roster: Vec<Progress>,
     version: u32,
     units: Vec<Unit>,
     owner: Vec<Option<usize>>,
@@ -334,6 +343,11 @@ impl Game {
             decision_choices: vec![-1; crate::campaign::scenarios()[scenario].decisions.len()],
             decision_queue: Vec::new(),
             decision_selection: None,
+            run_records: vec![None; crate::campaign::scenarios().len()],
+            ending_history: Vec::new(),
+            review_open: false,
+            review_index: 0,
+            entry_roster: vec![Progress::default(); roster_size],
         };
         for side in 0..2 {
             let base = game.data.bases[side];
@@ -355,6 +369,18 @@ impl Game {
             } else if let Ok(profile) = serde_json::from_str::<serde_json::Value>(&raw) {
                 self.unlocked = profile["unlocked"].as_u64().unwrap_or(0) as usize;
                 self.unlocked = self.unlocked.min(crate::campaign::scenarios().len() - 1);
+                if let Ok(history) = serde_json::from_value::<Vec<crate::campaign::EndingRecord>>(
+                    profile["endings"].clone(),
+                ) {
+                    self.ending_history = history
+                        .into_iter()
+                        .filter(|r| {
+                            r.ending < crate::campaign::endings().len()
+                                && Self::valid_records(&r.stages)
+                        })
+                        .take(crate::campaign::endings().len())
+                        .collect();
+                }
                 if let Ok(ranks) = serde_json::from_value::<Vec<u8>>(profile["ranks"].clone()) {
                     for (dest, rank) in self.best_ranks.iter_mut().zip(ranks) {
                         *dest = rank.min(3);
@@ -363,6 +389,78 @@ impl Game {
             }
             self.profile_saved = self.unlocked;
         }
+    }
+
+    fn valid_records(records: &[Option<crate::campaign::StageRecord>]) -> bool {
+        records.len() == crate::campaign::scenarios().len()
+            && records.iter().enumerate().all(|(i, record)| {
+                record.as_ref().is_none_or(|r| {
+                    let scenario = &crate::campaign::scenarios()[i];
+                    (1..=3).contains(&r.grade)
+                        && (1..=30).contains(&r.round)
+                        && r.missions <= scenario.missions.len()
+                        && r.choices.len() == scenario.decisions.len()
+                        && r.choices
+                            .iter()
+                            .zip(&scenario.decisions)
+                            .all(|(&c, d)| c >= -1 && c < d.choices.len() as i32)
+                })
+            })
+    }
+
+    fn record_current(&mut self) {
+        if self.won != Some(0) {
+            return;
+        }
+        self.run_records[self.scenario] = Some(crate::campaign::StageRecord {
+            grade: self.grade(),
+            round: self.round,
+            losses: self.losses[0],
+            missions: self.mission_state.iter().filter(|&&s| s > 0).count(),
+            choices: self.decision_choices.clone(),
+        });
+        if self.scenario + 1 == crate::campaign::scenarios().len() {
+            let ending = crate::campaign::ending_for(&self.run_records);
+            let record = crate::campaign::EndingRecord {
+                ending,
+                stages: self.run_records.clone(),
+            };
+            if let Some(old) = self.ending_history.iter_mut().find(|r| r.ending == ending) {
+                *old = record;
+            } else {
+                self.ending_history.push(record);
+            }
+        }
+    }
+
+    pub fn current_ending(&self) -> Option<usize> {
+        if self.won == Some(0) && self.scenario + 1 == crate::campaign::scenarios().len() {
+            Some(crate::campaign::ending_for(&self.run_records))
+        } else {
+            None
+        }
+    }
+
+    pub fn open_review(&mut self) {
+        if self.arena.is_none()
+            && self.menu.is_none()
+            && self.decision_queue.is_empty()
+            && self.pending.is_none()
+            && self.tactics_actor.is_none()
+            && !self.is_walking()
+        {
+            self.review_index = 0;
+            self.review_open = true;
+        }
+    }
+
+    pub fn move_review(&mut self, forward: bool) {
+        let count = self.ending_history.len() + 1;
+        self.review_index = if forward {
+            (self.review_index + 1) % count
+        } else {
+            (self.review_index + count - 1) % count
+        };
     }
 
     pub fn grade(&self) -> u8 {
@@ -509,10 +607,11 @@ impl Game {
                 }
             }
             self.result_recorded = true;
+            self.record_current();
             if self.won == Some(0) {
                 self.best_ranks[self.scenario] = self.best_ranks[self.scenario].max(self.grade());
             }
-            let profile = serde_json::json!({"unlocked": self.unlocked, "ranks": self.best_ranks});
+            let profile = serde_json::json!({"unlocked": self.unlocked, "ranks": self.best_ranks, "endings": self.ending_history});
             match crate::save::write_profile(&profile.to_string()) {
                 Ok(()) => self.profile_saved = self.unlocked,
                 Err(e) => {
@@ -521,7 +620,7 @@ impl Game {
                 }
             }
         } else if self.unlocked > self.profile_saved {
-            let profile = serde_json::json!({"unlocked": self.unlocked, "ranks": self.best_ranks});
+            let profile = serde_json::json!({"unlocked": self.unlocked, "ranks": self.best_ranks, "endings": self.ending_history});
             if let Err(e) = crate::save::write_profile(&profile.to_string()) {
                 self.message = format!("戰役進度儲存失敗　{e}");
             }
@@ -624,6 +723,10 @@ impl Game {
         next.unlocked = self.unlocked;
         next.profile_saved = self.profile_saved;
         next.best_ranks = self.best_ranks.clone();
+        next.ending_history = self.ending_history.clone();
+        if carry {
+            next.run_records = self.run_records.clone();
+        }
         next.difficulty = self.difficulty;
         if carry {
             for kind in 0..self.roster[0].len() {
@@ -643,6 +746,7 @@ impl Game {
                 }
             }
         }
+        next.entry_roster = next.roster[0].clone();
         next.message = format!("進入 {}", crate::campaign::scenarios()[scenario].name);
         *self = next;
     }
@@ -654,12 +758,32 @@ impl Game {
                 .max((self.scenario + 1).min(crate::campaign::scenarios().len() - 1));
         }
         if self.won == Some(0) && self.scenario + 1 < crate::campaign::scenarios().len() {
+            self.record_current();
             self.start_scenario(self.scenario + 1, true);
         }
     }
 
     pub fn restart(&mut self) {
+        let mut records = self.run_records.clone();
+        for record in records.iter_mut().skip(self.scenario) {
+            *record = None;
+        }
+        let entry = self.entry_roster.clone();
         self.start_scenario(self.scenario, false);
+        self.run_records = records;
+        self.roster[0] = entry.clone();
+        self.entry_roster = entry;
+        for id in 0..self.units.len() {
+            if self.units[id].side == 0 {
+                let kind = self.units[id].kind;
+                let progress = self.roster[0][kind];
+                let stats = self.attributes(0, kind, progress.level);
+                self.units[id].progress = progress;
+                self.units[id].hp = stats.hp;
+                self.units[id].mp = stats.mp;
+                self.units[id].soldiers = stats.capacity;
+            }
+        }
     }
 
     fn snapshot(&self) -> SaveData {
@@ -673,6 +797,8 @@ impl Game {
             mission_state: self.mission_state.clone(),
             decision_choices: self.decision_choices.clone(),
             decision_queue: self.decision_queue.clone(),
+            run_records: self.run_records.clone(),
+            entry_roster: self.entry_roster.clone(),
             units: self.units.clone(),
             owner: self.owner.clone(),
             funds: self.funds,
@@ -732,11 +858,18 @@ impl Game {
             replacement.unlocked = self.unlocked.max(s.unlocked);
             replacement.profile_saved = self.profile_saved;
             replacement.best_ranks = self.best_ranks.clone();
+            replacement.ending_history = self.ending_history.clone();
             replacement.restore_game(json)?;
             *self = replacement;
             return Ok(());
         }
         let scenario = &crate::campaign::scenarios()[self.scenario];
+        if s.run_records.is_empty() {
+            s.run_records = vec![None; crate::campaign::scenarios().len()];
+        }
+        if !Self::valid_records(&s.run_records) {
+            return Err("戰役回顧資料無效".into());
+        }
         if s.event_rounds.is_empty() {
             s.event_rounds = vec![0; scenario.events.len()];
         }
@@ -780,6 +913,20 @@ impl Game {
                     s.rest_until[side].resize(self.data.units.len(), 0);
                 }
             }
+        }
+        if s.entry_roster.is_empty() && s.roster.len() == 2 {
+            s.entry_roster = s.roster[0].clone();
+            if s.entry_roster.len() == 5 {
+                s.entry_roster
+                    .resize(self.data.units.len(), Progress::default());
+            }
+        }
+        if s.entry_roster.len() != self.data.units.len()
+            || s.entry_roster
+                .iter()
+                .any(|p| !(1..=99).contains(&p.level) || p.exp >= 100)
+        {
+            return Err("關卡初始名冊無效".into());
         }
         if s.roster.len() != 2
             || s.rest_until.len() != 2
@@ -836,6 +983,10 @@ impl Game {
         self.decision_choices = s.decision_choices;
         self.decision_queue = s.decision_queue;
         self.decision_selection = None;
+        self.run_records = s.run_records;
+        self.entry_roster = s.entry_roster;
+        self.review_open = false;
+        self.review_index = 0;
         self.journal_open = false;
         self.journal_unread = false;
         self.briefing = false;
@@ -1974,6 +2125,90 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn example_record(choice: i32, grade: u8, missions: usize) -> crate::campaign::StageRecord {
+        crate::campaign::StageRecord {
+            grade,
+            round: 10,
+            losses: 0,
+            missions,
+            choices: vec![choice, -1, -1],
+        }
+    }
+
+    #[test]
+    fn ending_rules_distinguish_branches_and_incomplete_runs() {
+        use crate::campaign::ending_for;
+        let stages = |choice, grade, missions| {
+            (0..3)
+                .map(|_| Some(example_record(choice, grade, missions)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ending_for(&stages(0, 3, 2)), 0);
+        assert_eq!(ending_for(&stages(0, 1, 0)), 1);
+        assert_eq!(ending_for(&stages(1, 1, 0)), 2);
+        let mut mixed = stages(2, 1, 0);
+        assert_eq!(ending_for(&mixed), 3);
+        mixed[0] = None;
+        assert_eq!(ending_for(&mixed), 4);
+    }
+
+    #[test]
+    fn campaign_records_carry_restart_and_restore() {
+        let mut game = Game::default();
+        game.won = Some(0);
+        game.unlocked = 1;
+        game.decision_choices[0] = 1;
+        game.record_current();
+        game.next_scenario();
+        assert!(game.run_records[0].is_some());
+        game.award(1, 120);
+        game.restart();
+        assert_eq!(game.units[1].progress.level, 1);
+        assert!(game.run_records[0].is_some());
+        assert!(game.run_records[1].is_none());
+        let json = serde_json::to_string(&game.snapshot()).unwrap();
+        let mut restored = Game::default();
+        restored.restore_game(&json).unwrap();
+        assert_eq!(restored.run_records[0].as_ref().unwrap().choices[0], 1);
+        let mut invalid = serde_json::to_value(restored.snapshot()).unwrap();
+        invalid["run_records"][0]["grade"] = serde_json::json!(99);
+        assert!(restored.restore_game(&invalid.to_string()).is_err());
+    }
+
+    #[test]
+    fn final_ending_history_is_deduplicated() {
+        let mut game = Game::for_scenario(2);
+        game.won = Some(0);
+        game.run_records[0] = Some(example_record(1, 1, 0));
+        game.run_records[1] = Some(example_record(1, 1, 0));
+        game.decision_choices[0] = 1;
+        game.record_current();
+        assert_eq!(game.current_ending(), Some(2));
+        assert_eq!(game.ending_history.len(), 1);
+        game.record_current();
+        assert_eq!(game.ending_history.len(), 1);
+        game.move_review(true);
+        assert_eq!(game.review_index, 1);
+        game.move_review(true);
+        assert_eq!(game.review_index, 0);
+    }
+
+    #[test]
+    fn legacy_save_has_no_fabricated_campaign_history() {
+        let mut game = Game::default();
+        let mut save = serde_json::to_value(game.snapshot()).unwrap();
+        save.as_object_mut().unwrap().remove("run_records");
+        save.as_object_mut().unwrap().remove("entry_roster");
+        for side in save["roster"].as_array_mut().unwrap() {
+            side.as_array_mut().unwrap().truncate(5);
+        }
+        for side in save["rest_until"].as_array_mut().unwrap() {
+            side.as_array_mut().unwrap().truncate(5);
+        }
+        game.restore_game(&save.to_string()).unwrap();
+        assert!(game.run_records.iter().all(Option::is_none));
+    }
 
     #[test]
     fn decisions_branch_and_apply_effects_once() {

@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
@@ -106,6 +106,74 @@ pub struct DecisionChoice {
     pub reward: Reward,
     pub heal: u32,
     pub supply: u32,
+}
+
+#[derive(Deserialize)]
+pub struct Ending {
+    pub name: String,
+    pub text: Vec<String>,
+    #[serde(default)]
+    pub min_grade_sum: u32,
+    #[serde(default)]
+    pub min_missions: usize,
+    pub first_choice: Option<i32>,
+    #[serde(default)]
+    pub min_count: usize,
+    #[serde(default)]
+    pub fallback: bool,
+    #[serde(default)]
+    pub partial: bool,
+}
+
+pub fn endings() -> &'static [Ending] {
+    static DATA: OnceLock<Vec<Ending>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        serde_json::from_str(include_str!("../assets/endings.json"))
+            .expect("Invalid assets/endings.json")
+    })
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StageRecord {
+    pub grade: u8,
+    pub round: u32,
+    pub losses: u32,
+    pub missions: usize,
+    pub choices: Vec<i32>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct EndingRecord {
+    pub ending: usize,
+    pub stages: Vec<Option<StageRecord>>,
+}
+
+pub fn ending_for(stages: &[Option<StageRecord>]) -> usize {
+    let complete = stages.len() == scenarios().len() && stages.iter().all(Option::is_some);
+    let grade_sum: u32 = stages.iter().flatten().map(|s| s.grade as u32).sum();
+    let missions: usize = stages.iter().flatten().map(|s| s.missions).sum();
+    endings()
+        .iter()
+        .position(|e| {
+            if !complete {
+                return e.partial;
+            }
+            if e.partial {
+                return false;
+            }
+            if e.fallback {
+                return true;
+            }
+            let count = e.first_choice.map_or(0, |c| {
+                stages
+                    .iter()
+                    .flatten()
+                    .filter(|s| s.choices.first() == Some(&c))
+                    .count()
+            });
+            grade_sum >= e.min_grade_sum && missions >= e.min_missions && count >= e.min_count
+        })
+        .expect("Missing campaign ending fallback")
 }
 
 #[derive(Deserialize)]

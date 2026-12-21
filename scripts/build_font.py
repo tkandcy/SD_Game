@@ -15,6 +15,7 @@ font = instantiateVariableFont(font, {"wght": 500}, inplace=True)
 paths = list((ROOT / "src").glob("*.rs")) + [
     ROOT / "assets/frontier.json",
     ROOT / "assets/campaign.json",
+    ROOT / "assets/endings.json",
     ROOT / "assets/weapons.json",
 ]
 characters = set("".join(path.read_text(encoding="utf-8-sig") for path in paths))
