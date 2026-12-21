@@ -185,3 +185,7 @@
 - 兵營以 1 至 6 選招募項目；M 開啟計謀後以 1 至 9 選擇。舊版五格名冊存檔可自動遷移。
 - 自動測試 60 項通過。完整人工對局及長期數值平衡仍待驗收。
 - 下一步可製作跨關卡戰役及多欄存檔。
+
+- Windows 開發版 cargo build --locked 成功，產物為 target/debug/starfront.exe。
+- Windows release 首次建置遇到 Rust 依賴 metadata stub 錯誤。關閉 LTO 重建耗時較長，已中止，正式 release 仍待重新驗證。
+- Pages 建置部署成功，JavaScript 與 WebAssembly 資源回應 HTTP 200。
