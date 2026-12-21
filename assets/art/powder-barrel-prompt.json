@@ -1,0 +1,6 @@
+{
+  "mode": "built-in image_gen",
+  "file": "assets/art/powder-barrel.png",
+  "prompt": "One isolated sprite of an original fantasy Three Kingdoms action RPG explosive powder barrel, high definition 2D cel shaded handpainted anime game style. Small squat wooden barrel with dark iron hoops, a vivid red cloth wrapping and stylized red warning diamond emblem, a very short decorative glowing fuse and tiny spark. Orthographic slightly elevated overhead action RPG view, clear readable silhouette matching chibi characters and handpainted rock props. Barrel fully centered with generous transparent padding, no ground plane, no cast shadow outside sprite, no text or letters, no UI, no other objects, genuinely transparent background. 512x512 square sprite. Fictional cartoon game prop, no construction details.",
+  "transparent_background": true
+}

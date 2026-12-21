@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>三國爭鋒・地形與人物分層預覽</title>
+<style>
+:root { color-scheme: dark; font-family: "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 42px 24px; color: #f5efd9; background: #142021; }
+main { max-width: 1040px; margin: auto; }
+h1 { margin: 0; font-size: clamp(24px, 4vw, 34px); font-weight: 700; }
+.intro { margin: 14px 0 24px; line-height: 1.8; color: #c2cbbf; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+button, select { font: inherit; padding: 11px 16px; border: 1px solid #6c806c; border-radius: 6px; color: #f5efd9; background: #243b34; cursor: pointer; }
+button:hover, select:hover { background: #355045; }
+button:focus-visible, select:focus-visible { outline: 3px solid #f2cd7a; outline-offset: 3px; }
+.samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(174px, 1fr)); gap: 18px; margin: 42px 0 28px; }
+.card { margin: 0; padding: 28px 12px 16px; border: 1px solid #41574b; border-radius: 9px; background: #1b302b; }
+.stage { position: relative; width: 132px; height: 116px; margin: 0 auto; isolation: isolate; }
+.terrain { position: absolute; inset: 0; z-index: 0; background-image: url('../assets/art/terrain.png'); background-size: 300% 200%; box-shadow: 0 0 0 2px #0b1512; }
+.person { position: absolute; z-index: 10; width: 120px; height: 120px; left: 6px; bottom: 2px; background-image: var(--person); background-size: 300% 200%; background-position: 0 0; filter: drop-shadow(1px 3px 2px #0008); transition: opacity .15s; pointer-events: none; }
+.hide-people .person { opacity: 0; }
+figcaption { text-align: center; margin-top: 19px; font-size: 18px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; color: #c2cbbf; font-size: 14px; }
+.legend span { padding: 8px 12px; border: 1px solid #41574b; border-radius: 4px; }
+.notes { line-height: 1.8; color: #aebcaf; margin-top: 22px; font-size: 14px; }
+a { color: #f2d48f; }
+</style>
+</head>
+<body>
+<main>
+<h1>人物置頂・地形鋪底</h1>
+<p class="intro">人物保持同一大小，踏入城池、兵營或主城時仍完整顯示，身體與武器可以跨出地格邊界。</p>
+<div class="controls">
+<label for="character">預覽人物</label>
+<select id="character">
+<option value="zhao">趙雲</option><option value="guan">關羽</option>
+<option value="zhang">張飛</option><option value="xiahou">夏侯惇</option>
+<option value="liao">張遼</option><option value="xuchu">許褚</option><option value="lubu">呂布</option>
+</select>
+<button id="toggle" type="button" aria-pressed="false">隱藏人物，查看地形</button>
+</div>
+<section class="samples" aria-label="五種地形上的同尺寸人物預覽">
+<figure class="card"><div class="stage"><div class="terrain" style="background-position:0% 0%" role="img" aria-label="平地"></div><div class="person" role="img" aria-label="人物置頂"></div></div><figcaption>平地</figcaption></figure>
+<figure class="card"><div class="stage"><div class="terrain" style="background-position:50% 0%" role="img" aria-label="森林"></div><div class="person" role="img" aria-label="人物置頂"></div></div><figcaption>森林</figcaption></figure>
+<figure class="card"><div class="stage"><div class="terrain" style="background-position:100% 0%" role="img" aria-label="城池"></div><div class="person" role="img" aria-label="人物置頂"></div></div><figcaption>城池</figcaption></figure>
+<figure class="card"><div class="stage"><div class="terrain" style="background-position:0% 100%" role="img" aria-label="兵營"></div><div class="person" role="img" aria-label="人物置頂"></div></div><figcaption>兵營</figcaption></figure>
+<figure class="card"><div class="stage"><div class="terrain" style="background-position:50% 100%" role="img" aria-label="主城"></div><div class="person" role="img" aria-label="人物置頂"></div></div><figcaption>主城</figcaption></figure>
+</section>
+<div class="legend"><span>底層　地形圖片</span><span>最上層　完整人物</span></div>
+<p class="notes">以上以遊戲原尺寸的兩倍展示。五種地格上的人物比例一致，透明部分可看見下層地形。</p>
+<p><a href="../">返回遊戲</a></p>
+</main>
+<script>
+const character = document.querySelector('#character');
+const toggle = document.querySelector('#toggle');
+function updateCharacter() {
+  document.documentElement.style.setProperty('--person', 'url("../assets/art/animations/' + character.value + '.png")');
+}
+character.addEventListener('change', updateCharacter);
+toggle.addEventListener('click', () => {
+  const hidden = document.body.classList.toggle('hide-people');
+  toggle.setAttribute('aria-pressed', String(hidden));
+  toggle.textContent = hidden ? '顯示人物置頂效果' : '隱藏人物，查看地形';
+});
+updateCharacter();
+</script>
+</body>
+</html>

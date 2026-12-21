@@ -1,0 +1,16 @@
+{
+  "mode": "built-in image_gen",
+  "use_case": "stylized-concept",
+  "assets": [
+    {
+      "file": "assets/art/battlefields.png",
+      "prompt": "Create ONE game background atlas image, landscape 1536x1024, exact 2 columns x 2 rows, four equally sized seamless rectangular panels with NO gutters, NO borders, NO text. Original high definition 2D hand painted cel shaded Three Kingdoms game environment, subdued colors, readable combat backdrop, no characters or weapons or UI. Top-left panel: SIDE-VIEW sunny grassland battlefield, pale blue sky upper half and distant hazy mountains and small flags, empty unobstructed open air play area, distant ground only along very bottom. Top-right panel: SIDE-VIEW atmospheric bamboo woodland battlefield, muted jade teal distant bamboo trunks and soft sun rays, empty open playable middle, no foreground trees or platforms. Bottom-left panel: STRICT TOP-DOWN overhead grassland floor, fine short grass patches, warm dirt footpaths, subtle flowers, entirely walkable empty ground, absolutely no buildings cliffs rocks or trees. Bottom-right panel: STRICT TOP-DOWN overhead forest clearing floor, muted mossy green dirt and scattered leaves, soft canopy shadows, entirely walkable empty ground, no objects or tree trunks. Keep both overhead panels evenly lit with low contrast so characters pop. The upper panels are platform fighting scenery and lower panels overhead battle ground textures. Crisp polished anime game illustration, not pixel art. Exact aligned 2x2 atlas.",
+      "transparent_background": false
+    },
+    {
+      "file": "assets/art/battle-obstacles.png",
+      "prompt": "Create ONE transparent PNG game obstacle atlas 1536x1024, strict 3 columns x2 rows, six equally sized512x512 cells, absolutely transparent empty background, no ground plane outside objects, no text borders labels or shadow outside cells. Original HD 2D cel shaded handpainted Three Kingdoms tactical action game, clear dark ink contours and dimensional painted details, consistent restrained greens browns grays. Every object fits wholly inside its own cell with transparent padding. Cell top-left: a broad short cluster of gray mossy rocks viewed top-down slightly elevated, wide silhouette across center. Top-middle: compact bamboo bush clump with visible thick dark trunks at base, elevated overhead action RPG view, bush fills center and lower middle. Top-right: a thick fallen timber log horizontally laid, a few leaves and mushrooms, side-view platform with perfectly horizontal flat upper edge, spanning almost entire width, bottom exposed wood. Bottom-left: a floating earthen ledge for side-view platform game, flat horizontal grassy top, angular brown soil and rock underside, spans90% width, ledge centered vertically, height40% cell. Bottom-middle: long forest platform ledge, perfectly flat top of moss and grass over roots, bark and soil, side view, spans90% width, height40% cell. Bottom-right: compact rounded tree stump with roots and small bamboo shoots, elevated overhead action RPG view. No characters, weapons, UI, tiles or opaque colored background. Six separate isolated obstacles in their six cells.",
+      "transparent_background": true
+    }
+  ]
+}

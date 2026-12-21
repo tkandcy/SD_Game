@@ -1,0 +1,172 @@
+{
+  "seconds": 60.0,
+  "items": [
+    {
+      "kind": "repair",
+      "hp": 12
+    },
+    {
+      "kind": "boost",
+      "seconds": 10.0
+    },
+    {
+      "kind": "clock",
+      "seconds": 10.0
+    },
+    {
+      "kind": "stun",
+      "seconds": 5.0
+    }
+  ],
+  "weapons": [
+    [
+      {
+        "damage": 9,
+        "cooldown": 0.38,
+        "speed": 570,
+        "range": 430
+      },
+      {
+        "damage": 16,
+        "cooldown": 0.72,
+        "speed": 380,
+        "range": 58
+      }
+    ],
+    [
+      {
+        "damage": 13,
+        "cooldown": 0.51,
+        "speed": 565,
+        "range": 450
+      },
+      {
+        "damage": 22,
+        "cooldown": 0.85,
+        "speed": 375,
+        "range": 63
+      }
+    ],
+    [
+      {
+        "damage": 18,
+        "cooldown": 0.7,
+        "speed": 525,
+        "range": 460
+      },
+      {
+        "damage": 31,
+        "cooldown": 1.05,
+        "speed": 345,
+        "range": 65
+      }
+    ],
+    [
+      {
+        "damage": 10,
+        "cooldown": 0.56,
+        "speed": 530,
+        "range": 420
+      },
+      {
+        "damage": 16,
+        "cooldown": 0.8,
+        "speed": 370,
+        "range": 60
+      }
+    ],
+    [
+      {
+        "damage": 6,
+        "cooldown": 0.55,
+        "speed": 500,
+        "range": 360
+      },
+      {
+        "damage": 10,
+        "cooldown": 0.8,
+        "speed": 360,
+        "range": 50
+      }
+    ]
+  ],
+  "combat": {
+    "charge_seconds": 1.2,
+    "ultimate_scale": 2.5,
+    "melee_stun": 0.24,
+    "wave_stun": 0.16,
+    "melee_knockback": 260.0,
+    "wave_knockback": 170.0,
+    "obstacle_ultimate_hits": 5,
+    "battle_grid": 48.0,
+    "explosion_tiles": 3.0,
+    "explosion_damage_percent": 50,
+    "barrel_radius": 12.0
+  },
+  "ai_difficulties": [
+    {
+      "name": "初出茅廬",
+      "speed": 132,
+      "reaction": 0.28,
+      "horizon": 0.45,
+      "dodge_interval": 0.9,
+      "fire_delay": 0.6,
+      "aim_lead": 0.0,
+      "charge_duty": 0.12,
+      "barrel_caution": 0.3,
+      "replan_seconds": 0.65,
+      "use_cover": false,
+      "use_barrels": false,
+      "proactive_barrels": false,
+      "attack_while_dodging": false
+    },
+    {
+      "name": "身經百戰",
+      "speed": 152,
+      "reaction": 0.18,
+      "horizon": 0.6,
+      "dodge_interval": 0.55,
+      "fire_delay": 0.25,
+      "aim_lead": 0.2,
+      "charge_duty": 0.35,
+      "barrel_caution": 0.7,
+      "replan_seconds": 0.35,
+      "use_cover": true,
+      "use_barrels": true,
+      "proactive_barrels": false,
+      "attack_while_dodging": false
+    },
+    {
+      "name": "運籌帷幄",
+      "speed": 176,
+      "reaction": 0.1,
+      "horizon": 0.78,
+      "dodge_interval": 0.32,
+      "fire_delay": 0.1,
+      "aim_lead": 0.55,
+      "charge_duty": 0.6,
+      "barrel_caution": 1.1,
+      "replan_seconds": 0.2,
+      "use_cover": true,
+      "use_barrels": true,
+      "proactive_barrels": true,
+      "attack_while_dodging": true
+    },
+    {
+      "name": "一代梟雄",
+      "speed": 198,
+      "reaction": 0.06,
+      "horizon": 0.95,
+      "dodge_interval": 0.18,
+      "fire_delay": 0.0,
+      "aim_lead": 0.85,
+      "charge_duty": 0.8,
+      "barrel_caution": 1.6,
+      "replan_seconds": 0.12,
+      "use_cover": true,
+      "use_barrels": true,
+      "proactive_barrels": true,
+      "attack_while_dodging": true
+    }
+  ]
+}

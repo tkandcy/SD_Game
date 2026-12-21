@@ -1,0 +1,30 @@
+[
+  {
+    "id": "mquve",
+    "name_en": "M'Quve",
+    "name_zh": "馬·克貝",
+    "role": "CPU commander",
+    "difficulty": 1
+  },
+  {
+    "id": "haman",
+    "name_en": "Haman Karn",
+    "name_zh": "哈曼·卡恩",
+    "role": "CPU commander",
+    "difficulty": 2
+  },
+  {
+    "id": "bask",
+    "name_en": "Bask Om",
+    "name_zh": "巴斯克·奧姆",
+    "role": "CPU commander",
+    "difficulty": 3
+  },
+  {
+    "id": "char",
+    "name_en": "Char Aznable",
+    "name_zh": "夏亞·阿茲納布",
+    "role": "CPU commander",
+    "difficulty": 4
+  }
+]

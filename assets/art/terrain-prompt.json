@@ -1,0 +1,16 @@
+{
+  "tool": "Built-in imagegen",
+  "file": "terrain.png",
+  "columns": 3,
+  "rows": 2,
+  "cell_size": 512,
+  "tiles": [
+    "plain",
+    "forest",
+    "city",
+    "barracks",
+    "capital",
+    "water"
+  ],
+  "prompt": "Use case game terrain tile atlas. Create SIX distinct square map tiles for an original Three Kingdoms Chinese HD 2D anime strategy game, arranged in EXACTLY THREE COLUMNS and TWO ROWS on 1536x1024 canvas. Each cell exactly512x512, fills entire cell edge to edge, NO padding, NO labels, NO letters, NO grid lines. Camera consistent high overhead orthographic view, roofs seen from above with slight visible front faces, square footprints, NOT diamond/isometric tiles. All same illustration style, daylight, crisp bold silhouettes readable at 64 pixels. Top row left to right: 1 PLAIN green grassland with small sparse flowers and a little dirt footpath, completely flat with no buildings and no trees. 2 FOREST dense cluster of broadleaf trees and bamboo with deep green canopy, very clearly woodland. 3 CITY a compact Chinese walled market town with several gray tiled roofs, small wall, visible gate, ochre streets. Bottom row left to right: 4 BARRACKS a military training camp with three large beige canvas tents, wooden palisade, training targets and weapon racks, visually completely distinct from town. 5 MAIN CAPITAL a magnificent larger red and gold roof Chinese fortified palace citadel, imposing stone walls four watchtowers and a grand gate, visibly strongest structure. 6 WATER a clear turquoise river surface with ripples and a few bank rocks, no buildings. Opaque painted backgrounds on all cells, no transparency. Original hand painted game art with clean ink outlines, gentle cel shading, unified colors. Every asset entirely contained inside its own square."
+}

@@ -1,0 +1,162 @@
+{
+  "width": 12,
+  "height": 8,
+  "starting_funds": 300,
+  "income": 50,
+  "limit": 32,
+  "bases": [
+    37,
+    58
+  ],
+  "cities": [
+    15,
+    29,
+    66,
+    80
+  ],
+  "forest": [
+    26,
+    27,
+    40,
+    41,
+    54,
+    55,
+    68,
+    69
+  ],
+  "water": [
+    0,
+    1,
+    12,
+    83,
+    94,
+    95
+  ],
+  "commanders": [
+    {
+      "name": "初出茅廬",
+      "attack_bonus": 0,
+      "avoid_losing": false,
+      "max_model": 0
+    },
+    {
+      "name": "身經百戰",
+      "attack_bonus": 4,
+      "avoid_losing": false,
+      "max_model": 1
+    },
+    {
+      "name": "運籌帷幄",
+      "attack_bonus": 8,
+      "avoid_losing": true,
+      "max_model": 2
+    },
+    {
+      "name": "一代梟雄",
+      "attack_bonus": 12,
+      "avoid_losing": true,
+      "max_model": 2
+    }
+  ],
+  "units": [
+    {
+      "name": "趙雲",
+      "cost": 100,
+      "turns": 1,
+      "hp": 45,
+      "movement": 5,
+      "power": 18,
+      "weapon": "龍膽槍",
+      "food_cost": 20
+    },
+    {
+      "name": "關羽",
+      "cost": 200,
+      "turns": 2,
+      "hp": 70,
+      "movement": 4,
+      "power": 27,
+      "weapon": "青龍偃月刀",
+      "food_cost": 40
+    },
+    {
+      "name": "張飛",
+      "cost": 350,
+      "turns": 2,
+      "hp": 95,
+      "movement": 3,
+      "power": 36,
+      "weapon": "丈八蛇矛",
+      "food_cost": 60
+    },
+    {
+      "name": "呂布",
+      "cost": null,
+      "turns": 0,
+      "hp": 85,
+      "movement": 0,
+      "power": 15,
+      "weapon": "方天畫戟",
+      "food_cost": 0
+    },
+    {
+      "name": "步兵",
+      "weapon": "制式長槍",
+      "cost": 60,
+      "food_cost": 15,
+      "turns": 1,
+      "hp": 30,
+      "movement": 5,
+      "power": 10,
+      "infantry": true
+    }
+  ],
+  "enemy_names": [
+    "夏侯惇",
+    "張遼",
+    "許褚",
+    "呂布",
+    "步兵"
+  ],
+  "enemy_weapons": [
+    "蒼狼刀",
+    "月牙戟",
+    "虎嘯重錘",
+    "方天畫戟",
+    "制式長槍"
+  ],
+  "animations": [
+    [
+      "art/animations/zhao.png",
+      "art/animations/guan.png",
+      "art/animations/zhang.png",
+      "art/animations/lubu.png",
+      "art/animations/shu_infantry.png"
+    ],
+    [
+      "art/animations/xiahou.png",
+      "art/animations/liao.png",
+      "art/animations/xuchu.png",
+      "art/animations/lubu.png",
+      "art/animations/wei_infantry.png"
+    ]
+  ],
+  "starting_food": 120,
+  "city_food_income": 30,
+  "base_food_income": 20,
+  "forest_defense_percent": 25,
+  "barracks": [
+    38,
+    57,
+    43,
+    52
+  ],
+  "starting_cities": [
+    15,
+    80
+  ],
+  "starting_barracks": [
+    38,
+    57
+  ]
+}

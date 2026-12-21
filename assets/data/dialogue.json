@@ -1,0 +1,16 @@
+{
+  "note": "Original generic lines written for remake, not copied from source",
+  "battle_start": [
+    "出擊！",
+    "唔好畀佢走！"
+  ],
+  "win": [
+    "贏咗！佔領呢格！"
+  ],
+  "lose": [
+    "撤退……重整旗鼓。"
+  ],
+  "base_attack": [
+    "基地就喺前面，攻入去！"
+  ]
+}

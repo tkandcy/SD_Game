@@ -1,0 +1,1063 @@
+mod battle;
+mod game;
+
+use battle::Controls;
+use bevy::prelude::*;
+use game::*;
+
+#[derive(Component)]
+struct Board;
+
+#[derive(Component)]
+struct BaseFontSize(f32);
+
+#[derive(Resource)]
+struct ArtHandles {
+    _images: Vec<Handle<Image>>,
+    _audio: Vec<Handle<AudioSource>>,
+}
+
+#[derive(Resource, Default)]
+struct AudioOptions {
+    muted: bool,
+}
+
+fn load_art(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    game: Res<Game>,
+    mut fonts: ResMut<Assets<Font>>,
+) {
+    let font = Font::try_from_bytes(include_bytes!("../assets/fonts/ThreeKingdomsTC.ttf").to_vec())
+        .expect("繁中字型無法載入");
+    fonts.insert(Handle::<Font>::default().id(), font);
+    let mut paths = vec![
+        "art/terrain.png".to_string(),
+        "art/battlefields.png".to_string(),
+        "art/battle-obstacles.png".to_string(),
+        "art/battlefields-expanded.png".to_string(),
+        "art/battle-props-expanded.png".to_string(),
+        "art/powder-barrel.png".to_string(),
+    ];
+    paths.extend(game.data.animations.iter().flatten().cloned());
+    commands.insert_resource(ArtHandles {
+        _images: paths.into_iter().map(|path| assets.load(path)).collect(),
+        _audio: [
+            "audio/shot.wav",
+            "audio/slash.wav",
+            "audio/hit.wav",
+            "audio/explosion.wav",
+        ]
+        .into_iter()
+        .map(|path| assets.load(path))
+        .collect(),
+    });
+    commands.spawn(Camera2d);
+}
+
+fn main() {
+    App::new()
+        .add_plugins(
+            DefaultPlugins
+                .set(AssetPlugin {
+                    file_path: asset_path(),
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "三國爭鋒｜蜀魏對決".into(),
+                        resolution: (900.0_f32, 675.0_f32).into(),
+                        canvas: Some("#starfront".into()),
+                        fit_canvas_to_parent: true,
+                        prevent_default_event_handling: true,
+                        ..default()
+                    }),
+                    ..default()
+                }),
+        )
+        .init_resource::<Game>()
+        .init_resource::<AudioOptions>()
+        .insert_resource(Time::<Fixed>::from_hz(60.0))
+        .add_systems(Startup, load_art)
+        .add_systems(FixedUpdate, (map_animation, battle_input).chain())
+        .add_systems(Update, (input, draw, scale_text, sound_effects).chain())
+        .run();
+}
+
+fn asset_path() -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        "assets".to_string()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let beside_executable = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(|parent| parent.join("assets")));
+        let path = beside_executable
+            .filter(|path| path.is_dir())
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"));
+        path.to_string_lossy().into_owned()
+    }
+}
+
+fn input(
+    mut game: ResMut<Game>,
+    mut audio: ResMut<AudioOptions>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    windows: Query<&Window>,
+) {
+    if keys.just_pressed(KeyCode::KeyQ) {
+        audio.muted = !audio.muted;
+    }
+    let Ok(window) = windows.get_single() else {
+        return;
+    };
+    let position = touches
+        .iter_just_pressed()
+        .next()
+        .map(|touch| touch.position())
+        .or_else(|| {
+            mouse
+                .just_pressed(MouseButton::Left)
+                .then(|| window.cursor_position())
+                .flatten()
+        });
+    let pointer = position.map(|pos| {
+        Vec2::new(
+            pos.x * 960. / window.width(),
+            pos.y * 720. / window.height(),
+        )
+    });
+    if pointer.is_some_and(|pos| (752. ..888.).contains(&pos.x) && (68. ..100.).contains(&pos.y)) {
+        audio.muted = !audio.muted;
+        return;
+    }
+    if game.arena.is_some() {
+        if keys.just_pressed(KeyCode::Escape)
+            || pointer
+                .is_some_and(|pos| (375. ..590.).contains(&pos.x) && (570. ..680.).contains(&pos.y))
+        {
+            game.leave_practice();
+        }
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyB) {
+        game.start_practice();
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyR)
+        || pointer.is_some_and(|pos| (756. ..888.).contains(&pos.x) && (20. ..60.).contains(&pos.y))
+    {
+        *game = Game::default();
+        return;
+    }
+    if game.is_walking() {
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyC)
+        || pointer.is_some_and(|pos| (570. ..750.).contains(&pos.x) && (20. ..60.).contains(&pos.y))
+    {
+        game.difficulty = (game.difficulty + 1) % game.data.commanders.len();
+    }
+    let over = game.won.is_some() || game.drawn;
+    if !over && keys.just_pressed(KeyCode::Space) {
+        game.end_turn();
+        return;
+    }
+    let kinds = game.recruitable_kinds();
+    for (slot, key) in [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if !over && keys.just_pressed(key) {
+            if let Some(&kind) = kinds.get(slot) {
+                game.order(0, kind);
+            }
+        }
+    }
+    if let Some(pos) = pointer {
+        if !over && (72. ..888.).contains(&pos.x) && (108. ..588.).contains(&pos.y) {
+            let col = ((pos.x - 72.) / 68.) as usize;
+            let row = ((pos.y - 108.) / 60.) as usize;
+            game.click(row * 12 + col);
+        } else if (600. ..656.).contains(&pos.y) && (72. ..888.).contains(&pos.x) {
+            let button = ((pos.x - 72.) / 160.) as usize;
+            if button >= kinds.len() {
+                if over {
+                    *game = Game::default();
+                } else {
+                    game.end_turn();
+                }
+            } else if !over {
+                if let Some(&kind) = kinds.get(button) {
+                    game.order(0, kind);
+                }
+            }
+        }
+    }
+}
+
+fn map_animation(mut game: ResMut<Game>, time: Res<Time<Fixed>>) {
+    if game.arena.is_none() && game.is_walking() {
+        game.animate_map(time.delta_secs());
+    }
+}
+
+fn battle_input(
+    mut game: ResMut<Game>,
+    time: Res<Time<Fixed>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    touches: Res<Touches>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
+) {
+    if game.arena.is_none() {
+        return;
+    }
+    let Ok(window) = windows.get_single() else {
+        return;
+    };
+    if !window.focused {
+        return;
+    }
+    let mut controls = Controls {
+        direction: Vec2::new(
+            (keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight)) as i8 as f32
+                - (keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft)) as i8 as f32,
+            (keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown)) as i8 as f32
+                - (keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)) as i8 as f32,
+        ),
+        fire: [keys.pressed(KeyCode::KeyJ), keys.pressed(KeyCode::KeyK)],
+        charge: keys.pressed(KeyCode::KeyL),
+    };
+    let mouse_position = mouse
+        .pressed(MouseButton::Left)
+        .then(|| window.cursor_position())
+        .flatten();
+    for position in touches
+        .iter()
+        .map(|touch| touch.position())
+        .chain(mouse_position)
+    {
+        let x = position.x * 960. / window.width();
+        let y = position.y * 720. / window.height();
+        if !(570. ..680.).contains(&y) {
+            continue;
+        }
+        if (72. ..360.).contains(&x) {
+            let axis = Vec2::new((x - 216.) / 144., (y - 625.) / 55.);
+            if axis.x.abs() > 0.25 {
+                controls.direction.x = axis.x.signum();
+            }
+            if axis.y.abs() > 0.25 {
+                controls.direction.y = axis.y.signum();
+            }
+        }
+        controls.fire[0] |= (620. ..680.).contains(&x);
+        controls.charge |= (680. ..744.).contains(&x);
+        controls.fire[1] |= (764. ..888.).contains(&x);
+    }
+    game.tick_battle(time.delta_secs(), controls);
+}
+
+fn label(commands: &mut Commands, value: String, x: f32, y: f32, size: f32) -> Entity {
+    commands
+        .spawn((
+            Board,
+            BaseFontSize(size),
+            GlobalZIndex(20),
+            Text::new(value),
+            TextFont {
+                font_size: size,
+                ..default()
+            },
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Vw(x / 9.6),
+                top: Val::Vh(y / 7.2),
+                ..default()
+            },
+        ))
+        .id()
+}
+
+fn scale_text(windows: Query<&Window>, mut labels: Query<(&BaseFontSize, &mut TextFont)>) {
+    if let Ok(window) = windows.get_single() {
+        let scale = (window.width() / 960.).min(window.height() / 720.);
+        for (base, mut font) in &mut labels {
+            let size = base.0 * scale;
+            if font.font_size != size {
+                font.font_size = size;
+            }
+        }
+    }
+}
+
+fn draw(
+    mut commands: Commands,
+    game: Res<Game>,
+    audio: Res<AudioOptions>,
+    assets: Res<AssetServer>,
+    previous: Query<Entity, With<Board>>,
+) {
+    if !game.is_changed() && !audio.is_changed() {
+        return;
+    }
+    for entity in &previous {
+        commands.entity(entity).despawn();
+    }
+    let mute_label = if audio.muted {
+        "[Q] 音效已關"
+    } else {
+        "[Q] 音效已開"
+    };
+    label(&mut commands, mute_label.into(), 755., 72., 16.);
+    if let Some(arena) = &game.arena {
+        draw_arena(&mut commands, arena, &assets);
+        return;
+    }
+    label(&mut commands, "三國爭鋒".into(), 72., 20., 30.);
+    label(
+        &mut commands,
+        format!("{}　[B] 試戰", game.mode.title()),
+        354.,
+        28.,
+        17.,
+    );
+    label(
+        &mut commands,
+        format!("[C] {}", game.data.commanders[game.difficulty].name),
+        580.,
+        28.,
+        17.,
+    );
+    label(&mut commands, "[R] 重新開始".into(), 766., 28., 17.);
+    let (income, harvest) = game.income(0);
+    label(
+        &mut commands,
+        format!(
+            "第 {} 回合　軍費 {}　糧草 {}　下回合 ＋{}／＋{}",
+            game.round, game.funds[0], game.food[0], income, harvest
+        ),
+        72.,
+        68.,
+        16.,
+    );
+    label(&mut commands, game.production_status(), 72., 90., 12.);
+    let board = panel(&mut commands, 70., 106., 820., 484., "#142b29");
+    commands.entity(board).insert(GlobalZIndex(-2));
+    let reachable = game.selected.map(|id| game.reachable(id));
+    for pos in 0..96 {
+        let x = 72. + (pos % 12) as f32 * 68.;
+        let y = 108. + (pos / 12) as f32 * 60.;
+        let (frame, site) = if game.data.bases.contains(&pos) {
+            (4, "主城")
+        } else if game.data.cities.contains(&pos) {
+            (2, "城池")
+        } else if game.data.barracks.contains(&pos) {
+            (3, "兵營")
+        } else if game.data.forest.contains(&pos) {
+            (1, "")
+        } else if game.data.water.contains(&pos) {
+            (5, "")
+        } else {
+            (0, "")
+        };
+        terrain_tile(&mut commands, &assets, frame, x, y);
+        let tint = if game.selected.is_some_and(|id| game.units[id].pos == pos) {
+            Some(("#61c9ff", 0.35))
+        } else if reachable
+            .as_ref()
+            .is_some_and(|cells| cells[pos] != u16::MAX)
+        {
+            let enemy = game
+                .units
+                .iter()
+                .any(|unit| unit.pos == pos && unit.side == 1);
+            Some((if enemy { "#ef713f" } else { "#66e0ad" }, 0.28))
+        } else if game.selected_barracks == Some(pos) {
+            Some(("#ffcf64", 0.20))
+        } else {
+            None
+        };
+        if let Some((color, alpha)) = tint {
+            let tile = panel(&mut commands, x, y, 66., 58., color);
+            commands.entity(tile).insert(BackgroundColor(
+                Srgba::hex(color).unwrap().with_alpha(alpha).into(),
+            ));
+        }
+        if !site.is_empty() {
+            let (owner, color) = match game.owner[pos] {
+                Some(0) => ("蜀", "#164d32"),
+                Some(_) => ("魏", "#193d6c"),
+                None => ("中立", "#69532d"),
+            };
+            panel(&mut commands, x + 1., y + 1., 64., 14., color);
+            label(
+                &mut commands,
+                format!("{owner}・{site}"),
+                x + 4.,
+                y + 1.,
+                10.,
+            );
+        }
+    }
+    for unit in &game.units {
+        let x = 72. + unit.visual_pos.x * 68.;
+        let y = 108. + unit.visual_pos.y * 60.;
+        let frame = if unit.route.is_empty() {
+            0
+        } else {
+            1 + ((unit.walk_clock * 8.) as usize % 2)
+        };
+        let flip = unit
+            .route
+            .first()
+            .map(|next| next.x < unit.visual_pos.x)
+            .unwrap_or(unit.side == 1);
+        let figure = character(
+            &mut commands,
+            &assets,
+            &game.data.animations[unit.side][unit.kind],
+            frame,
+            flip,
+            x + 3.,
+            y - 8.,
+            60.,
+            Color::WHITE,
+        );
+        commands.entity(figure).insert(GlobalZIndex(25));
+        let badge = panel(
+            &mut commands,
+            x + 1.,
+            y + 47.,
+            64.,
+            11.,
+            if unit.side == 0 { "#163d2c" } else { "#193348" },
+        );
+        commands.entity(badge).insert(GlobalZIndex(12));
+        let name_label = label(
+            &mut commands,
+            format!(
+                "{} {} {}",
+                if unit.side == 0 { "蜀" } else { "魏" },
+                game.character_name(unit.side, unit.kind),
+                unit.hp
+            ),
+            x + 3.,
+            y + 47.,
+            9.,
+        );
+        commands.entity(name_label).insert(GlobalZIndex(30));
+        if unit.side == 1
+            && reachable
+                .as_ref()
+                .is_some_and(|cells| cells[unit.pos] != u16::MAX)
+        {
+            label(&mut commands, "俯".into(), x + 53., y + 16., 12.);
+        }
+    }
+    for (slot, kind) in game.recruitable_kinds().into_iter().enumerate() {
+        let unit = &game.data.units[kind];
+        panel(
+            &mut commands,
+            72. + 160. * slot as f32,
+            600.,
+            150.,
+            56.,
+            "#263d43",
+        );
+        label(
+            &mut commands,
+            format!("[{}] {}", slot + 1, unit.name),
+            80. + 160. * slot as f32,
+            602.,
+            16.,
+        );
+        label(
+            &mut commands,
+            format!("軍費 {}／糧草 {}", unit.cost.unwrap_or(0), unit.food_cost),
+            80. + 160. * slot as f32,
+            628.,
+            11.,
+        );
+    }
+    panel(&mut commands, 712., 600., 176., 56., "#3e4e5a");
+    label(
+        &mut commands,
+        if game.won.is_some() || game.drawn {
+            "重新開始".into()
+        } else {
+            "[空白鍵] 結束回合".into()
+        },
+        720.,
+        616.,
+        16.,
+    );
+    let message = if game.is_walking() {
+        "部隊行軍中".to_string()
+    } else if game.message == "蜀軍行動" {
+        game.selected
+            .map(|id| {
+                format!(
+                    "{}・{}　移動 {}　{}",
+                    game.character_name(0, game.units[id].kind),
+                    game.weapon_name(0, game.units[id].kind),
+                    game.data.units[game.units[id].kind].movement,
+                    if game.units[id].moved {
+                        "本回合已行動"
+                    } else {
+                        "點高亮格移動或接敵"
+                    }
+                )
+            })
+            .unwrap_or_else(|| "點選部隊移動，點己方兵營切換招募據點".into())
+    } else {
+        game.message.clone()
+    };
+    label(&mut commands, message, 72., 662., 14.);
+    label(
+        &mut commands,
+        game.inspected
+            .map(|pos| format!("{}　[B] 地形試戰", game.tile_description(pos)))
+            .unwrap_or_else(|| "點地格查看效果　[B] 地形試戰".into()),
+        72.,
+        689.,
+        12.,
+    );
+}
+
+fn panel(commands: &mut Commands, x: f32, y: f32, w: f32, h: f32, color: &str) -> Entity {
+    commands
+        .spawn((
+            Board,
+            GlobalZIndex(0),
+            BackgroundColor(
+                Srgba::hex(color)
+                    .unwrap()
+                    .with_alpha(if color == "#192d41" { 0.35 } else { 1.0 })
+                    .into(),
+            ),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Vw(x / 9.6),
+                top: Val::Vh(y / 7.2),
+                width: Val::Vw(w / 9.6),
+                height: Val::Vh(h / 7.2),
+                ..default()
+            },
+        ))
+        .id()
+}
+
+fn terrain_tile(commands: &mut Commands, assets: &AssetServer, frame: usize, x: f32, y: f32) {
+    let mut image = ImageNode::new(assets.load("art/terrain.png"));
+    let origin = Vec2::new((frame % 3) as f32 * 512., (frame / 3) as f32 * 512.);
+    image.rect = Some(Rect::from_corners(origin, origin + Vec2::splat(512.)));
+    commands.spawn((
+        Board,
+        GlobalZIndex(-1),
+        image,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Vw(x / 9.6),
+            top: Val::Vh(y / 7.2),
+            width: Val::Vw(66. / 9.6),
+            height: Val::Vh(58. / 7.2),
+            ..default()
+        },
+    ));
+}
+
+fn scenery(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    path: &str,
+    crop: Rect,
+    bounds: Rect,
+    z: i32,
+) {
+    let mut image = ImageNode::new(assets.load(path.to_string()));
+    image.rect = Some(crop);
+    commands.spawn((
+        Board,
+        GlobalZIndex(z),
+        image,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Vw((72. + bounds.min.x) / 9.6),
+            top: Val::Vh((104. + bounds.min.y) / 7.2),
+            width: Val::Vw(bounds.width() / 9.6),
+            height: Val::Vh(bounds.height() / 7.2),
+            ..default()
+        },
+    ));
+}
+
+fn battlefield_scenery(commands: &mut Commands, assets: &AssetServer, arena: &battle::Arena) {
+    let frame = arena.layout.background;
+    let atlas_frame = if frame >= 4 { frame - 4 } else { frame };
+    let origin = Vec2::new(
+        (atlas_frame % 2) as f32 * 768.,
+        (atlas_frame / 2) as f32 * 512.,
+    );
+    scenery(
+        commands,
+        assets,
+        if frame >= 4 {
+            "art/battlefields-expanded.png"
+        } else {
+            "art/battlefields.png"
+        },
+        Rect::from_corners(origin, origin + Vec2::new(768., 512.)),
+        Rect::new(0., 0., battle::WIDTH, battle::HEIGHT),
+        -2,
+    );
+    let crops = [
+        Rect::new(0., 130., 512., 405.),
+        Rect::new(512., 0., 1024., 490.),
+        Rect::new(1024., 190., 1536., 360.),
+        Rect::new(0., 650., 512., 875.),
+        Rect::new(512., 660., 1024., 860.),
+        Rect::new(1050., 545., 1515., 955.),
+        Rect::new(12., 190., 512., 410.),
+        Rect::new(580., 80., 960., 450.),
+        Rect::new(1060., 70., 1500., 455.),
+        Rect::new(10., 650., 510., 875.),
+        Rect::new(520., 665., 1020., 865.),
+        Rect::new(1040., 630., 1530., 900.),
+    ];
+    for decoration in &arena.layout.decorations {
+        scenery(
+            commands,
+            assets,
+            "art/battle-props-expanded.png",
+            crops[decoration.sprite],
+            decoration.bounds(),
+            -1,
+        );
+    }
+    for obstacle in &arena.layout.obstacles {
+        let mut bounds = obstacle.bounds();
+        if obstacle.sprite == 1 {
+            // Canopy rises above the solid trunk; fighters always render above it.
+            bounds.min.y -= 62.;
+            bounds.min.x -= 10.;
+            bounds.max.x += 10.;
+        }
+        scenery(
+            commands,
+            assets,
+            if obstacle.sprite >= 6 {
+                "art/battle-props-expanded.png"
+            } else {
+                "art/battle-obstacles.png"
+            },
+            crops[obstacle.sprite],
+            bounds,
+            1,
+        );
+        if obstacle.breakable {
+            let remaining = arena
+                .combat
+                .obstacle_ultimate_hits
+                .saturating_sub(obstacle.hits);
+            let solid = obstacle.bounds();
+            let width = 32. * remaining as f32 / arena.combat.obstacle_ultimate_hits as f32;
+            effect(
+                commands,
+                72. + solid.center().x - 16.,
+                104. + solid.max.y + 3.,
+                32.,
+                3.,
+                "#4d4031",
+            );
+            effect(
+                commands,
+                72. + solid.center().x - 16.,
+                104. + solid.max.y + 3.,
+                width,
+                3.,
+                "#e5bb69",
+            );
+            label(
+                commands,
+                format!("{}／{}", remaining, arena.combat.obstacle_ultimate_hits),
+                72. + solid.center().x - 12.,
+                104. + solid.max.y + 6.,
+                9.,
+            );
+        }
+    }
+}
+
+fn character(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    path: &str,
+    frame: usize,
+    flip: bool,
+    x: f32,
+    y: f32,
+    size: f32,
+    tint: Color,
+) -> Entity {
+    let mut image = ImageNode::new(assets.load(path.to_string()));
+    let cell = Vec2::new((frame % 3) as f32 * 512., (frame / 3) as f32 * 512.);
+    image.rect = Some(Rect::from_corners(cell, cell + Vec2::splat(512.)));
+    image.flip_x = flip;
+    image.color = tint;
+    commands
+        .spawn((
+            Board,
+            GlobalZIndex(5),
+            image,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Vw(x / 9.6),
+                top: Val::Vh(y / 7.2),
+                width: Val::Vw(size / 9.6),
+                height: Val::Vh(size / 7.2),
+                ..default()
+            },
+        ))
+        .id()
+}
+
+fn effect(commands: &mut Commands, x: f32, y: f32, w: f32, h: f32, color: &str) {
+    let entity = panel(commands, x, y, w, h, color);
+    commands.entity(entity).insert(GlobalZIndex(10));
+}
+
+fn draw_arena(commands: &mut Commands, arena: &battle::Arena, assets: &AssetServer) {
+    let blue = &arena.fighters[0];
+    let red = &arena.fighters[1];
+    label(
+        commands,
+        format!("{}・{}單挑", arena.scene.title(), arena.mode.title()),
+        72.,
+        20.,
+        25.,
+    );
+    label(
+        commands,
+        format!("蜀・{}　體力 {}/{}", blue.name, blue.hp, blue.max_hp),
+        72.,
+        58.,
+        17.,
+    );
+    label(
+        commands,
+        format!("光波／{}", blue.weapon_name),
+        72.,
+        82.,
+        13.,
+    );
+    label(
+        commands,
+        format!("{:02} 秒", arena.seconds.ceil() as u32),
+        445.,
+        58.,
+        24.,
+    );
+    label(
+        commands,
+        format!("魏・{}　體力 {}/{}", red.name, red.hp, red.max_hp),
+        608.,
+        28.,
+        17.,
+    );
+    label(commands, red.weapon_name.clone(), 608., 53., 13.);
+    if let Some(fighter) = arena
+        .fighters
+        .iter()
+        .find(|fighter| fighter.defense_percent > 0)
+    {
+        label(
+            commands,
+            format!("{}守森林，減傷 {}％", fighter.name, fighter.defense_percent),
+            475.,
+            82.,
+            12.,
+        );
+    }
+    battlefield_scenery(commands, assets, arena);
+    label(
+        commands,
+        if arena.scene == battle::Scene::River {
+            "淺灘減速・木橋正常移動・炸藥爆三格，雙方扣半血"
+        } else {
+            "光波受掩體阻擋・滿氣五次破障・炸藥爆三格，雙方扣半血"
+        }
+        .into(),
+        72.,
+        554.,
+        10.,
+    );
+    label(
+        commands,
+        format!("{}｜CPU：{}", arena.ai_profile.name, arena.cpu_status()),
+        300.,
+        82.,
+        9.,
+    );
+    for barrel in arena.barrels.iter().filter(|barrel| barrel.active) {
+        scenery(
+            commands,
+            assets,
+            "art/powder-barrel.png",
+            Rect::new(0., 0., 1254., 1254.),
+            Rect::new(
+                barrel.pos.x - 25.,
+                barrel.pos.y - 48.,
+                barrel.pos.x + 25.,
+                barrel.pos.y + 16.,
+            ),
+            3,
+        );
+        label(
+            commands,
+            "炸藥".into(),
+            72. + barrel.pos.x - 12.,
+            104. + barrel.pos.y + 15.,
+            10.,
+        );
+        if arena.fighters[0].pos.distance(barrel.pos) <= arena.explosion_radius() {
+            for i in 0..28 {
+                let point = Vec2::new(72., 104.)
+                    + barrel.pos
+                    + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 28.)
+                        * arena.explosion_radius();
+                let entity = panel(commands, point.x, point.y, 3., 3., "#e99463");
+                commands
+                    .entity(entity)
+                    .insert((GlobalZIndex(2), BorderRadius::MAX));
+            }
+        }
+    }
+    for pickup in &arena.pickups {
+        let x = 72. + pickup.pos.x;
+        let y = 104. + pickup.pos.y;
+        panel(commands, x - 12., y - 12., 24., 24., "#805e2f");
+        label(commands, pickup.kind.marker().into(), x - 8., y - 12., 17.);
+    }
+    for (side, fighter) in arena.fighters.iter().enumerate() {
+        let x = 72. + fighter.pos.x;
+        let y = 104. + fighter.pos.y;
+        let flash = fighter.flash > 0.;
+        character(
+            commands,
+            assets,
+            &fighter.sprite,
+            fighter.animation_frame(),
+            fighter.facing.x < 0.,
+            x - 50.,
+            y - 85.,
+            100.,
+            if flash {
+                Color::srgba(1., 0.65, 0.6, 1.)
+            } else {
+                Color::WHITE
+            },
+        );
+        let team_color = if side == 0 { "#67d5a0" } else { "#7aa7ff" };
+        effect(commands, x - 18., y + 16., 36., 3., team_color);
+        if fighter.attack_left > 0. && fighter.attack_left <= 0.22 {
+            let progress = (0.22 - fighter.attack_left) / 0.22;
+            let facing_angle = fighter.facing.y.atan2(fighter.facing.x);
+            for index in 0..11 {
+                let theta = facing_angle - 1.2 + progress * 1.4 + index as f32 * 0.12;
+                let ray = Vec2::from_angle(theta);
+                let edge = Vec2::new(x, y - 8.) + ray * 47.;
+                effect(commands, edge.x, edge.y, 6., 5., "#fff0bb");
+                let inside = Vec2::new(x, y - 8.) + ray * 39.;
+                effect(commands, inside.x, inside.y, 4., 3., "#d6a563");
+            }
+        }
+        if fighter.charge > 0. {
+            panel(commands, x - 30., y - 104., 60., 5., "#26364a");
+            effect(
+                commands,
+                x - 30.,
+                y - 104.,
+                60. * fighter.charge / arena.combat.charge_seconds,
+                5.,
+                "#67efd5",
+            );
+            for i in 0..10 {
+                let point = Vec2::new(x, y - 8.)
+                    + Vec2::from_angle(i as f32 * 0.628 + arena.seconds * 5.)
+                        * (20. + fighter.charge * 16.);
+                effect(commands, point.x, point.y, 4., 4., "#bffff0");
+            }
+        }
+        if flash {
+            let radius = 9. + (0.28 - fighter.flash) * 100.;
+            for angle in 0..6 {
+                let point = Vec2::new(x, y - 12.) + Vec2::from_angle(angle as f32 * 1.047) * radius;
+                effect(commands, point.x, point.y, 7., 3., "#ffdc8f");
+            }
+            label(commands, "受擊".into(), x - 18., y - 100., 14.);
+        }
+        if fighter.bow_left > 0. {
+            let tip = Vec2::new(x, y - 6.) + fighter.facing * 27.;
+            effect(commands, tip.x - 4., tip.y - 4., 8., 8., "#f7df94");
+        }
+    }
+    for shot in &arena.shots {
+        if shot.melee {
+            continue;
+        }
+        let direction = shot.direction();
+        let perpendicular = Vec2::new(-direction.y, direction.x);
+        let origin = Vec2::new(72., 104.) + shot.pos;
+        for i in -12i32..=12 {
+            let t = i as f32 / 12.;
+            let (forward, sideways) = match shot.shape {
+                1 => (12. * (1. - t * t), t * 23.),
+                3 => (16. * (1. - t * t).sqrt(), t * 17.),
+                4 => (t * 28., (t * 7.).sin() * 10.),
+                2 => (
+                    if i.abs() < 4 {
+                        24. - t.abs() * 20.
+                    } else {
+                        8. - t.abs() * 10.
+                    },
+                    t * 17.,
+                ),
+                _ => (28. * (1. - t.abs()), t * 10.),
+            };
+            let point = origin + (direction * forward + perpendicular * sideways) * shot.scale;
+            effect(
+                commands,
+                point.x,
+                point.y,
+                5. * shot.scale,
+                5. * shot.scale,
+                if i.abs() < 4 {
+                    "#fff6d9"
+                } else if shot.side == 0 {
+                    "#67efd5"
+                } else {
+                    "#92bbff"
+                },
+            );
+        }
+    }
+    for impact in &arena.impacts {
+        let radius = (1. - impact.left / 0.28) * 36. * impact.scale;
+        for i in 0..12 {
+            let point = Vec2::new(72., 104.)
+                + impact.pos
+                + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 12.) * radius;
+            effect(commands, point.x, point.y, 6., 4., "#fff0a0");
+        }
+    }
+    for blast in &arena.blasts {
+        let progress = 1. - blast.left / 0.65;
+        let center = Vec2::new(72., 104.) + blast.pos;
+        let radius = blast.radius * (0.2 + progress * 0.8);
+        for i in 0..40 {
+            let point = center + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 40.) * radius;
+            let size = 5. + (1. - progress) * 13.;
+            let entity = panel(
+                commands,
+                point.x - size / 2.,
+                point.y - size / 2.,
+                size,
+                size,
+                "#ffb245",
+            );
+            commands.entity(entity).insert((
+                GlobalZIndex(12),
+                BorderRadius::MAX,
+                BackgroundColor(Color::srgba(1., 0.35 + progress * 0.5, 0.08, 1. - progress)),
+            ));
+        }
+        let core = (1. - progress) * 70.;
+        let entity = panel(
+            commands,
+            center.x - core / 2.,
+            center.y - core / 2.,
+            core,
+            core,
+            "#fff2b0",
+        );
+        commands
+            .entity(entity)
+            .insert((GlobalZIndex(13), BorderRadius::MAX));
+        label(
+            commands,
+            "爆炸・三格範圍".into(),
+            center.x - 45.,
+            center.y - blast.radius - 15.,
+            13.,
+        );
+    }
+    if arena.practice {
+        panel(commands, 375., 570., 215., 110., "#304c47");
+        label(commands, "[Esc] 返回地圖".into(), 395., 608., 18.);
+    }
+    for (x, width) in [(72., 288.), (620., 124.), (764., 124.)] {
+        panel(commands, x, 570., width, 110., "#2b4358");
+    }
+    label(commands, "八方向移動與瞄準".into(), 96., 608., 20.);
+    label(commands, "J 光波｜L 儲氣".into(), 625., 608., 13.);
+    label(commands, "[K] 揮砍".into(), 779., 590., 19.);
+    label(commands, blue.weapon_name.clone(), 772., 625., 12.);
+    label(
+        commands,
+        if let Some(hp) = arena.result {
+            if hp.contains(&0) {
+                "單挑結束，正帶著剩餘體力返回戰棋地圖".into()
+            } else {
+                "時間到，雙方保留體力返回原位".into()
+            }
+        } else {
+            "WASD 八方向移動與瞄準　J 光波　K 揮砍　按住 L 儲氣，放開發射".into()
+        },
+        72.,
+        688.,
+        16.,
+    );
+}
+
+fn sound_effects(
+    mut commands: Commands,
+    game: Res<Game>,
+    audio: Res<AudioOptions>,
+    assets: Res<AssetServer>,
+    mut previous: Local<[u64; 4]>,
+) {
+    if let Some(arena) = &game.arena {
+        if !audio.muted {
+            for (index, path) in [
+                "audio/shot.wav",
+                "audio/slash.wav",
+                "audio/hit.wav",
+                "audio/explosion.wav",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if arena.sound_events[index] > previous[index] {
+                    commands.spawn((
+                        AudioPlayer::new(assets.load(path)),
+                        PlaybackSettings::DESPAWN,
+                    ));
+                }
+            }
+        }
+        *previous = arena.sound_events;
+    } else {
+        *previous = [0; 4];
+    }
+}

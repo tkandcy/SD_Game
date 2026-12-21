@@ -1,0 +1,15 @@
+{
+  "mode": "built-in image_gen",
+  "assets": [
+    {
+      "file": "assets/art/battlefields-expanded.png",
+      "prompt": "ONE 1536x1024 landscape game BACKGROUND ATLAS, exact 2 columns by 2 rows of equal 768x512 rectangular panels, no border gutter labels or text. ALL FOUR panels STRICT TOP-DOWN overhead floor textures for original high definition cel shaded Three Kingdoms action RPG. No characters, no UI, no buildings, no objects, no walls, no solid obstacles anywhere; all structural props will be separate sprites. Top-left: ancient Chinese town courtyard stone paving, warm gray large worn paving stones with subtle weeds, faint crossroads dirt wear. Top-right: military camp ground, warm packed ochre dirt with straw scattered, wheel tracks and subtle grass patches, no tents. Bottom-left: imperial fortress courtyard, cool pale ornate stone tiles with restrained red and gold geometric decorative inlays near edges, empty central arena, no palace. Bottom-right: shallow jade blue river seen straight overhead, visible sandy pebbly riverbed through clear water, subtle ripple lines, entirely shallow wadeable water, no bridge rocks banks or islands. Cohesive restrained handpainted anime style, readable lower contrast backgrounds, crisp texture detail but no perspective horizon, overhead orthographic all four panels.",
+      "transparent_background": false
+    },
+    {
+      "file": "assets/art/battle-props-expanded.png",
+      "prompt": "ONE transparent 1536x1024 PNG game PROP ATLAS, strict 3 columns x2 rows six512x512 cells with transparent padding, no text borders labels. Original HD cel shaded handpainted ancient Chinese Three Kingdoms action RPG, orthographic top-down slightly elevated view, consistent clear ink contour, every isolated object entirely within own cell. TOP LEFT cell: low gray masonry city wall barricade, broad horizontal rectangle, visible stone top and small front edge, muted gray. TOP MIDDLE: small military canvas tent, beige canvas triangular peaked roof and brown poles, compact squat footprint, viewed overhead. TOP RIGHT: monumental square imperial stone plinth with red and gold corner details, low raised platform, flat stone top, no statue, no people. BOTTOM LEFT: long horizontal fallen bamboo woodland tree log, seen from overhead, bark and broken branch, no ground plane. BOTTOM MIDDLE: horizontal wooden plank bridge floor segment, rectangular boards with rope edges, no high rails, top-down, designed to tile horizontally as a walkable bridge across river. BOTTOM RIGHT: broad short raised earthen stone terrace with flat mossy top, viewed overhead, low front edge, no stairs. All six objects readable simple silhouettes, no backgrounds, no ground shadows outside sprites, genuinely transparent background.",
+      "transparent_background": true
+    }
+  ]
+}

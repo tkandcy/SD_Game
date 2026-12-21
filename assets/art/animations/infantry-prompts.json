@@ -1,0 +1,12 @@
+[
+  {
+    "file": "shu_infantry.png",
+    "prompt": "Production game animation sprite sheet of one original ordinary Three Kingdoms infantry spearman, simple iron helmet, green Shu tunic, brown lamellar cuirass, plain wooden spear, no famous hero face or elaborate headgear. Match HD anime chibi proportions and detailed hand ink style of reference only. EXACTLY THREE COLUMNS TWO ROWS, six equal square cells, 1536x1024 landscape. Same warrior same scale full body facing right, feet on consistent baseline, empty safe padding. Top row: neutral guard, walk left leg forward, walk right leg forward. Bottom row: overhead spear windup, forward sweeping spear thrust, hurt backward flinch. Actual distinct drawn poses. Real transparent alpha background, no gradients, shadows, grid or text. No overlap between cells.",
+    "tool": "Built-in imagegen"
+  },
+  {
+    "file": "wei_infantry.png",
+    "prompt": "Production game animation sprite sheet of one original ordinary Three Kingdoms infantry spearman, simple iron helmet, navy blue Wei tunic, brown lamellar cuirass, plain wooden spear, no famous hero face or elaborate headgear. Match HD anime chibi proportions and detailed hand ink style of reference only. EXACTLY THREE COLUMNS TWO ROWS, six equal square cells, 1536x1024 landscape. Same warrior same scale full body facing right, feet on consistent baseline, empty safe padding. Top row: neutral guard, walk left leg forward, walk right leg forward. Bottom row: overhead spear windup, forward sweeping spear thrust, hurt backward flinch. Actual distinct drawn poses. Real transparent alpha background, no gradients, shadows, grid or text. No overlap between cells.",
+    "tool": "Built-in imagegen"
+  }
+]

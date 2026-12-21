@@ -1,0 +1,662 @@
+{
+  "plains": {
+    "background": 2,
+    "obstacles": [
+      {
+        "rect": [
+          353,
+          65,
+          463,
+          159
+        ],
+        "sprite": 0,
+        "breakable": true
+      },
+      {
+        "rect": [
+          348,
+          273,
+          468,
+          365
+        ],
+        "sprite": 0,
+        "breakable": true
+      },
+      {
+        "rect": [
+          145,
+          76,
+          252,
+          125
+        ],
+        "sprite": 0,
+        "breakable": true
+      },
+      {
+        "rect": [
+          560,
+          327,
+          680,
+          376
+        ],
+        "sprite": 0,
+        "breakable": true
+      }
+    ],
+    "pickups": [
+      [
+        410,
+        213
+      ],
+      [
+        205,
+        320
+      ],
+      [
+        605,
+        125
+      ],
+      [
+        530,
+        211
+      ]
+    ],
+    "spawns": [
+      [
+        130,
+        218
+      ],
+      [
+        686,
+        218
+      ]
+    ],
+    "barrels": [
+      [
+        320,
+        218
+      ],
+      [
+        500,
+        218
+      ]
+    ]
+  },
+  "forest": {
+    "background": 3,
+    "obstacles": [
+      {
+        "rect": [
+          250,
+          82,
+          315,
+          155
+        ],
+        "sprite": 1,
+        "breakable": true
+      },
+      {
+        "rect": [
+          495,
+          82,
+          560,
+          155
+        ],
+        "sprite": 1,
+        "breakable": true
+      },
+      {
+        "rect": [
+          250,
+          290,
+          315,
+          365
+        ],
+        "sprite": 1,
+        "breakable": true
+      },
+      {
+        "rect": [
+          495,
+          290,
+          560,
+          365
+        ],
+        "sprite": 1,
+        "breakable": true
+      },
+      {
+        "rect": [
+          365,
+          110,
+          440,
+          165
+        ],
+        "sprite": 5,
+        "breakable": true
+      },
+      {
+        "rect": [
+          365,
+          285,
+          440,
+          340
+        ],
+        "sprite": 5,
+        "breakable": true
+      },
+      {
+        "rect": [
+          120,
+          345,
+          235,
+          375
+        ],
+        "sprite": 9,
+        "breakable": true
+      },
+      {
+        "rect": [
+          595,
+          65,
+          710,
+          95
+        ],
+        "sprite": 9,
+        "breakable": true
+      }
+    ],
+    "pickups": [
+      [
+        405,
+        220
+      ],
+      [
+        195,
+        320
+      ],
+      [
+        625,
+        125
+      ],
+      [
+        600,
+        310
+      ]
+    ],
+    "spawns": [
+      [
+        130,
+        218
+      ],
+      [
+        686,
+        218
+      ]
+    ],
+    "barrels": [
+      [
+        320,
+        218
+      ],
+      [
+        500,
+        218
+      ]
+    ]
+  },
+  "city": {
+    "background": 4,
+    "obstacles": [
+      {
+        "rect": [
+          240,
+          85,
+          355,
+          135
+        ],
+        "sprite": 6,
+        "breakable": false
+      },
+      {
+        "rect": [
+          475,
+          315,
+          590,
+          365
+        ],
+        "sprite": 6,
+        "breakable": false
+      },
+      {
+        "rect": [
+          350,
+          305,
+          450,
+          360
+        ],
+        "sprite": 0,
+        "breakable": true
+      },
+      {
+        "rect": [
+          440,
+          80,
+          535,
+          115
+        ],
+        "sprite": 9,
+        "breakable": true
+      }
+    ],
+    "pickups": [
+      [
+        405,
+        218
+      ],
+      [
+        205,
+        320
+      ],
+      [
+        605,
+        125
+      ],
+      [
+        530,
+        218
+      ]
+    ],
+    "spawns": [
+      [
+        130,
+        218
+      ],
+      [
+        686,
+        218
+      ]
+    ],
+    "barrels": [
+      [
+        320,
+        218
+      ],
+      [
+        500,
+        218
+      ]
+    ]
+  },
+  "barracks": {
+    "background": 5,
+    "obstacles": [
+      {
+        "rect": [
+          230,
+          60,
+          320,
+          150
+        ],
+        "sprite": 7,
+        "breakable": false
+      },
+      {
+        "rect": [
+          495,
+          300,
+          585,
+          390
+        ],
+        "sprite": 7,
+        "breakable": false
+      },
+      {
+        "rect": [
+          460,
+          70,
+          550,
+          150
+        ],
+        "sprite": 11,
+        "breakable": false
+      },
+      {
+        "rect": [
+          245,
+          305,
+          345,
+          350
+        ],
+        "sprite": 9,
+        "breakable": true
+      },
+      {
+        "rect": [
+          360,
+          80,
+          415,
+          125
+        ],
+        "sprite": 5,
+        "breakable": true
+      }
+    ],
+    "pickups": [
+      [
+        405,
+        218
+      ],
+      [
+        205,
+        320
+      ],
+      [
+        605,
+        125
+      ],
+      [
+        530,
+        218
+      ]
+    ],
+    "spawns": [
+      [
+        130,
+        218
+      ],
+      [
+        686,
+        218
+      ]
+    ],
+    "barrels": [
+      [
+        320,
+        218
+      ],
+      [
+        500,
+        218
+      ]
+    ]
+  },
+  "capital": {
+    "background": 6,
+    "obstacles": [
+      {
+        "rect": [
+          260,
+          65,
+          330,
+          145
+        ],
+        "sprite": 8,
+        "breakable": false
+      },
+      {
+        "rect": [
+          485,
+          305,
+          555,
+          385
+        ],
+        "sprite": 8,
+        "breakable": false
+      },
+      {
+        "rect": [
+          480,
+          65,
+          550,
+          145
+        ],
+        "sprite": 8,
+        "breakable": false
+      },
+      {
+        "rect": [
+          260,
+          305,
+          330,
+          385
+        ],
+        "sprite": 8,
+        "breakable": false
+      },
+      {
+        "rect": [
+          365,
+          300,
+          440,
+          345
+        ],
+        "sprite": 0,
+        "breakable": true
+      }
+    ],
+    "pickups": [
+      [
+        405,
+        218
+      ],
+      [
+        205,
+        320
+      ],
+      [
+        605,
+        125
+      ],
+      [
+        530,
+        218
+      ]
+    ],
+    "spawns": [
+      [
+        130,
+        218
+      ],
+      [
+        686,
+        218
+      ]
+    ],
+    "barrels": [
+      [
+        320,
+        218
+      ],
+      [
+        500,
+        218
+      ]
+    ]
+  },
+  "river": {
+    "background": 7,
+    "obstacles": [
+      {
+        "rect": [
+          250,
+          70,
+          320,
+          140
+        ],
+        "sprite": 0,
+        "breakable": true
+      },
+      {
+        "rect": [
+          500,
+          75,
+          565,
+          145
+        ],
+        "sprite": 0,
+        "breakable": true
+      },
+      {
+        "rect": [
+          345,
+          300,
+          465,
+          340
+        ],
+        "sprite": 9,
+        "breakable": true
+      },
+      {
+        "rect": [
+          570,
+          310,
+          625,
+          355
+        ],
+        "sprite": 5,
+        "breakable": true
+      }
+    ],
+    "pickups": [
+      [
+        405,
+        218
+      ],
+      [
+        205,
+        320
+      ],
+      [
+        605,
+        125
+      ],
+      [
+        530,
+        218
+      ]
+    ],
+    "spawns": [
+      [
+        130,
+        218
+      ],
+      [
+        686,
+        218
+      ]
+    ],
+    "slow_zones": [
+      {
+        "rect": [
+          0,
+          0,
+          816,
+          190
+        ],
+        "factor": 0.6
+      },
+      {
+        "rect": [
+          0,
+          250,
+          816,
+          450
+        ],
+        "factor": 0.6
+      }
+    ],
+    "decorations": [
+      {
+        "rect": [
+          0,
+          190,
+          102,
+          250
+        ],
+        "sprite": 10,
+        "breakable": false
+      },
+      {
+        "rect": [
+          102,
+          190,
+          204,
+          250
+        ],
+        "sprite": 10,
+        "breakable": false
+      },
+      {
+        "rect": [
+          204,
+          190,
+          306,
+          250
+        ],
+        "sprite": 10,
+        "breakable": false
+      },
+      {
+        "rect": [
+          306,
+          190,
+          408,
+          250
+        ],
+        "sprite": 10,
+        "breakable": false
+      },
+      {
+        "rect": [
+          408,
+          190,
+          510,
+          250
+        ],
+        "sprite": 10,
+        "breakable": false
+      },
+      {
+        "rect": [
+          510,
+          190,
+          612,
+          250
+        ],
+        "sprite": 10,
+        "breakable": false
+      },
+      {
+        "rect": [
+          612,
+          190,
+          714,
+          250
+        ],
+        "sprite": 10,
+        "breakable": false
+      },
+      {
+        "rect": [
+          714,
+          190,
+          816,
+          250
+        ],
+        "sprite": 10,
+        "breakable": false
+      }
+    ],
+    "barrels": [
+      [
+        320,
+        218
+      ],
+      [
+        500,
+        218
+      ]
+    ]
+  }
+}

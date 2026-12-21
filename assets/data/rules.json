@@ -1,0 +1,32 @@
+{
+  "armies": [
+    "blue",
+    "red"
+  ],
+  "unit_sharing": "Both armies can build same unit roster; availability depends on map",
+  "max_units_per_player": 32,
+  "income_per_city_or_colony_per_turn": 50,
+  "battle_time_seconds": 60,
+  "orders_note": "Original: move/produce/fire battleship; check map rules",
+  "terrain_movement_cost": {
+    "plain": 1,
+    "forest": 2,
+    "water": 3,
+    "water_units": 1,
+    "desert": 3,
+    "volcano": "impassable",
+    "space": 1,
+    "asteroids": 3,
+    "atmosphere": "max 1 tile per turn",
+    "city": 1,
+    "colony": 1,
+    "gachapon_base": 3
+  },
+  "battle_items": {
+    "health_drink": "restore small EN",
+    "shoes": "max speed ~10s",
+    "clock": "-10s battle time",
+    "paralysis": "paralyzed ~5s, avoid"
+  },
+  "objective": "Capture enemy Gachapon base / defeat Musha-Gundam guardian"
+}
