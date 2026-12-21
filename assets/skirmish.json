@@ -1,0 +1,5 @@
+{
+  "rounds": 3,
+  "defend_percent": 50,
+  "hp_divisor": 4
+}

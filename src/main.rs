@@ -276,6 +276,45 @@ fn input(
         audio.muted = !audio.muted;
         return;
     }
+    if let Some(skirmish) = &game.skirmish {
+        if skirmish.finished {
+            if keys.just_pressed(KeyCode::Enter)
+                || keys.just_pressed(KeyCode::Space)
+                || pointer
+                    .is_some_and(|p| (180. ..780.).contains(&p.x) && (600. ..665.).contains(&p.y))
+            {
+                game.close_skirmish();
+            }
+        } else {
+            for (i, key) in [
+                KeyCode::Digit1,
+                KeyCode::Digit2,
+                KeyCode::Digit3,
+                KeyCode::Digit4,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if keys.just_pressed(key) {
+                    game.skirmish_act(SkirmishAction::ALL[i]);
+                    return;
+                }
+            }
+            if keys.just_pressed(KeyCode::Enter) {
+                game.skirmish_act(SkirmishAction::Attack);
+                return;
+            }
+            if let Some(p) = pointer {
+                if (72. ..888.).contains(&p.x) && (600. ..656.).contains(&p.y) {
+                    let i = ((p.x - 72.) / 204.) as usize;
+                    if i < 4 {
+                        game.skirmish_act(SkirmishAction::ALL[i]);
+                    }
+                }
+            }
+        }
+        return;
+    }
     if game.arena.is_some() {
         if keys.just_pressed(KeyCode::Escape)
             || pointer
@@ -695,6 +734,103 @@ fn scale_text(windows: Query<&Window>, mut labels: Query<(&BaseFontSize, &mut Te
             if font.font_size != size {
                 font.font_size = size;
             }
+        }
+    }
+}
+
+fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
+    let Some(s) = &game.skirmish else {
+        return;
+    };
+    panel(commands, 0., 0., 960., 720., "#142b29");
+    label(commands, "普通交戰".into(), 72., 20., 28.);
+    label(
+        commands,
+        format!("第 {}／{} 回合", s.round, s.limit),
+        420.,
+        26.,
+        24.,
+    );
+    panel(commands, 72., 100., 816., 300., "#263d43");
+    for side in 0..2 {
+        let u = &game.units[s.units[side]];
+        let stats = game.attributes(side, u.kind, u.progress.level);
+        let x = if side == 0 { 120. } else { 570. };
+        let title = if side == 0 { "蜀軍" } else { "魏軍" };
+        label(
+            commands,
+            format!(
+                "{title}　{} LV{}",
+                game.character_name(side, u.kind),
+                u.progress.level
+            ),
+            x,
+            112.,
+            21.,
+        );
+        character(
+            commands,
+            assets,
+            &game.data.animations[side][u.kind],
+            if s.finished { 0 } else { 3 },
+            side == 1,
+            x + 24.,
+            145.,
+            205.,
+            Color::WHITE,
+        );
+        label(
+            commands,
+            format!(
+                "兵力 {}　體力 {}/{}　MP {}",
+                u.soldiers, u.hp, stats.hp, u.mp
+            ),
+            x,
+            370.,
+            16.,
+        );
+    }
+    label(commands, "對戰紀錄".into(), 72., 414., 19.);
+    let start = s.log.len().saturating_sub(5);
+    for (i, line) in s.log.iter().skip(start).enumerate() {
+        label(commands, line.clone(), 82., 445. + i as f32 * 27., 16.);
+    }
+    if s.finished {
+        let result = match s.winner {
+            Some(0) => "蜀軍勝",
+            Some(_) => "魏軍勝",
+            None => "交戰結束，雙方撤回",
+        };
+        panel(commands, 180., 600., 600., 56., "#42654d");
+        label(
+            commands,
+            format!("{result}　[Enter] 返回地圖"),
+            200.,
+            615.,
+            20.,
+        );
+    } else {
+        for (i, action) in SkirmishAction::ALL.into_iter().enumerate() {
+            let x = 72. + i as f32 * 204.;
+            panel(
+                commands,
+                x,
+                600.,
+                198.,
+                56.,
+                if game.skirmish_can_use(action) {
+                    "#42654d"
+                } else {
+                    "#263d43"
+                },
+            );
+            label(
+                commands,
+                format!("[{}] {}　MP {}", i + 1, action.name(), action.cost()),
+                x + 8.,
+                615.,
+                18.,
+            );
         }
     }
 }
@@ -1137,6 +1273,10 @@ fn draw(
         "[Q] 音效已開"
     };
     label(&mut commands, mute_label.into(), 755., 72., 16.);
+    if game.skirmish.is_some() {
+        draw_skirmish(&mut commands, &game, &assets);
+        return;
+    }
     if let Some(arena) = &game.arena {
         draw_arena(&mut commands, arena, &assets);
         return;

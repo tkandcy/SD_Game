@@ -5,6 +5,10 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 #[path = "strategy.rs"]
 mod strategy;
 
+#[path = "skirmish.rs"]
+mod skirmish;
+pub use skirmish::{Skirmish, SkirmishAction};
+
 #[derive(Deserialize)]
 pub struct Model {
     pub name: String,
@@ -172,6 +176,7 @@ pub struct Game {
     pub message: String,
     pub mode: Mode,
     pub arena: Option<Arena>,
+    pub skirmish: Option<Skirmish>,
     encounter: Option<(usize, usize)>,
     rules: Rules,
     pub camera: (usize, usize),
@@ -339,6 +344,7 @@ impl Game {
             message: "蜀軍行動".into(),
             mode: Mode::Overhead,
             arena: None,
+            skirmish: None,
             encounter: None,
             rules: Rules::load(),
             camera: (0, 4),
@@ -687,6 +693,7 @@ impl Game {
 
     pub fn open_menu(&mut self, menu: Menu) {
         if self.arena.is_none()
+            && self.skirmish.is_none()
             && !self.is_walking()
             && self.pending.is_none()
             && self.tactics_actor.is_none()
@@ -845,6 +852,7 @@ impl Game {
 
     pub fn save_game(&mut self, slot: usize) {
         if self.arena.is_some()
+            || self.skirmish.is_some()
             || self.is_walking()
             || self.pending.is_some()
             || self.tactics_actor.is_some()
@@ -865,7 +873,7 @@ impl Game {
     }
 
     pub fn load_game(&mut self, slot: usize) {
-        if self.arena.is_some() || self.is_walking() {
+        if self.arena.is_some() || self.skirmish.is_some() || self.is_walking() {
             return;
         }
         self.load_armed = false;
@@ -1039,6 +1047,7 @@ impl Game {
         self.preview_origin = None;
         self.command_index = 0;
         self.cursor = self.data.bases[0] + 1;
+        self.skirmish = None;
         self.pending = None;
         self.tactics_actor = None;
         self.tactic_choice = None;
@@ -1395,7 +1404,7 @@ impl Game {
                     self.pending = Some((id, enemy));
                     self.duel_action();
                 } else {
-                    self.normal_attack(id, enemy);
+                    self.start_skirmish(id, enemy);
                 }
             }
             Some(CommandMode::TacticTarget) => {
@@ -1734,7 +1743,7 @@ impl Game {
 
     pub fn attack_action(&mut self) {
         if let Some((a, b)) = self.pending.take() {
-            self.normal_attack(a, b);
+            self.start_skirmish(a, b);
         }
     }
 
@@ -1815,36 +1824,6 @@ impl Game {
             .round() as u32)
             .max(1)
             .min(defender.soldiers)
-    }
-
-    fn normal_attack(&mut self, a: usize, b: usize) {
-        let target = self.units[b].pos;
-        let loss = self.damage(a, b, false);
-        self.units[a].moved = true;
-        self.units[b].soldiers -= loss;
-        let counter = if self.units[b].soldiers > 0 {
-            self.damage(b, a, true)
-        } else {
-            0
-        };
-        self.units[a].soldiers -= counter;
-        let won = self.units[b].soldiers == 0;
-        self.award(a, if won { 50 } else { 10 });
-        if won {
-            self.units[a].pos = target;
-            self.units[a].visual_pos = Vec2::new(
-                (target % self.data.width) as f32,
-                (target / self.data.width) as f32,
-            );
-            let side = self.units[a].side;
-            self.capture(side, target);
-        }
-        self.message = format!("普通攻擊　敵軍損失 {loss}　我軍損失 {counter}");
-        for id in (0..self.units.len()).rev() {
-            if self.units[id].soldiers == 0 {
-                self.retire(id);
-            }
-        }
     }
 
     fn advance(&mut self, id: usize, pos: usize) {
@@ -2205,6 +2184,7 @@ impl Game {
 
     pub fn end_turn(&mut self) {
         if self.arena.is_some()
+            || self.skirmish.is_some()
             || self.won.is_some()
             || self.drawn
             || !self.decision_queue.is_empty()
@@ -2293,14 +2273,14 @@ impl Game {
             let target = self.strategy_destination(id);
             if let Some(pos) = target {
                 if let Some(enemy) = self.units.iter().position(|u| u.pos == pos && u.side == 0) {
-                    self.normal_attack(id, enemy);
+                    self.start_skirmish(id, enemy);
                 } else {
                     self.advance(id, pos);
                 }
             } else {
                 self.units[id].moved = true;
             }
-            if self.won.is_some() || self.arena.is_some() {
+            if self.won.is_some() || self.arena.is_some() || self.skirmish.is_some() {
                 return;
             }
         }
@@ -2382,6 +2362,16 @@ impl Game {
 mod tests {
     use super::*;
 
+    fn finish_test_skirmish(game: &mut Game, action: SkirmishAction) {
+        for _ in 0..3 {
+            if game.skirmish.as_ref().is_none_or(|s| s.finished) {
+                break;
+            }
+            game.skirmish_act(action);
+        }
+        game.close_skirmish();
+    }
+
     fn select_map_command(game: &mut Game, command: MapCommand) {
         let index = game
             .map_commands()
@@ -2427,6 +2417,7 @@ mod tests {
         game.focus_confirm(dest);
         select_map_command(&mut game, MapCommand::Attack);
         game.focus_confirm(enemy);
+        finish_test_skirmish(&mut game, SkirmishAction::Attack);
         assert!(game.command_mode.is_none());
         assert!(game.units[1].moved);
         assert!(game.units[3].soldiers < game.attributes(1, game.units[3].kind, 1).capacity);
@@ -2966,10 +2957,12 @@ mod tests {
         let before = (game.units[1].soldiers, game.units[3].soldiers);
         game.pending = Some((1, 3));
         game.attack_action();
+        assert!(game.skirmish.is_some());
+        finish_test_skirmish(&mut game, SkirmishAction::Attack);
         assert!(game.units[1].soldiers < before.0);
         assert!(game.units[3].soldiers < before.1);
         assert!(game.units[1].moved);
-        assert_eq!(game.units[1].progress.exp, 10);
+        assert!(game.units[1].progress.exp >= 10);
     }
 
     #[test]
@@ -3297,8 +3290,12 @@ mod tests {
                 game.confirm_decision();
             }
             game.end_turn();
-            while game.arena.is_some() {
-                game.finish_battle([0, 20]);
+            while game.arena.is_some() || game.skirmish.is_some() {
+                if game.arena.is_some() {
+                    game.finish_battle([0, 20]);
+                } else {
+                    finish_test_skirmish(&mut game, SkirmishAction::Attack);
+                }
             }
         }
         assert!(game.won.is_some() || game.drawn);
