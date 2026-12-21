@@ -197,6 +197,9 @@ pub struct Game {
     pub mission_state: Vec<i32>,
     pub journal_open: bool,
     pub journal_unread: bool,
+    pub decision_choices: Vec<i32>,
+    pub decision_queue: Vec<usize>,
+    pub decision_selection: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -220,6 +223,10 @@ struct SaveData {
     event_rounds: Vec<u32>,
     #[serde(default)]
     mission_state: Vec<i32>,
+    #[serde(default)]
+    decision_choices: Vec<i32>,
+    #[serde(default)]
+    decision_queue: Vec<usize>,
     version: u32,
     units: Vec<Unit>,
     owner: Vec<Option<usize>>,
@@ -324,6 +331,9 @@ impl Game {
             mission_state: vec![0; crate::campaign::scenarios()[scenario].missions.len()],
             journal_open: false,
             journal_unread: false,
+            decision_choices: vec![-1; crate::campaign::scenarios()[scenario].decisions.len()],
+            decision_queue: Vec::new(),
+            decision_selection: None,
         };
         for side in 0..2 {
             let base = game.data.bases[side];
@@ -398,6 +408,80 @@ impl Game {
                 self.journal_unread = true;
             }
         }
+    }
+
+    fn queue_decisions(&mut self) {
+        let decisions = &crate::campaign::scenarios()[self.scenario].decisions;
+        for (i, decision) in decisions.iter().enumerate() {
+            let unlocked = decision
+                .requires
+                .as_ref()
+                .is_none_or(|r| self.decision_choices.get(r.decision) == Some(&(r.choice as i32)));
+            if self.decision_choices[i] == -1
+                && decision.round <= self.round
+                && unlocked
+                && !self.decision_queue.contains(&i)
+            {
+                self.decision_queue.push(i);
+            }
+        }
+    }
+
+    pub fn can_choose_decision(&self, choice: usize) -> bool {
+        let Some(&id) = self.decision_queue.first() else {
+            return false;
+        };
+        let Some(option) = crate::campaign::scenarios()[self.scenario].decisions[id]
+            .choices
+            .get(choice)
+        else {
+            return false;
+        };
+        self.funds[0] >= option.cost.funds && self.food[0] >= option.cost.food
+    }
+
+    pub fn select_decision(&mut self, choice: usize) {
+        if !self.can_choose_decision(choice) {
+            return;
+        }
+        if self.decision_selection != Some(choice) {
+            self.decision_selection = Some(choice);
+            return;
+        }
+        self.confirm_decision();
+    }
+
+    pub fn confirm_decision(&mut self) {
+        let Some(choice) = self.decision_selection else {
+            return;
+        };
+        if !self.can_choose_decision(choice) {
+            self.decision_selection = None;
+            return;
+        }
+        let id = self.decision_queue.remove(0);
+        let option = &crate::campaign::scenarios()[self.scenario].decisions[id].choices[choice];
+        self.funds[0] = (self.funds[0] - option.cost.funds).saturating_add(option.reward.funds);
+        self.food[0] = (self.food[0] - option.cost.food).saturating_add(option.reward.food);
+        let heal = option.heal.min(100);
+        let supply = option.supply.min(100);
+        let maxima: Vec<_> = self
+            .units
+            .iter()
+            .map(|u| self.attributes(u.side, u.kind, u.progress.level))
+            .collect();
+        for (unit, stats) in self.units.iter_mut().zip(maxima) {
+            if unit.side == 0 {
+                unit.hp = unit.hp.saturating_add(stats.hp * heal / 100).min(stats.hp);
+                unit.soldiers = unit
+                    .soldiers
+                    .saturating_add(stats.capacity * supply / 100)
+                    .min(stats.capacity);
+            }
+        }
+        self.decision_choices[id] = choice as i32;
+        self.decision_selection = None;
+        self.journal_unread = true;
     }
 
     pub fn open_journal(&mut self) {
@@ -587,6 +671,8 @@ impl Game {
             losses: self.losses,
             event_rounds: self.event_rounds.clone(),
             mission_state: self.mission_state.clone(),
+            decision_choices: self.decision_choices.clone(),
+            decision_queue: self.decision_queue.clone(),
             units: self.units.clone(),
             owner: self.owner.clone(),
             funds: self.funds,
@@ -607,6 +693,7 @@ impl Game {
             || self.is_walking()
             || self.pending.is_some()
             || self.tactics_actor.is_some()
+            || !self.decision_queue.is_empty()
         {
             self.message = "請返回地圖並完成目前操作後存檔".into();
             return;
@@ -664,6 +751,25 @@ impl Game {
                 .any(|&r| r < -2 || r as i64 > s.round as i64)
         {
             return Err("戰報資料無效".into());
+        }
+        if s.decision_choices.is_empty() {
+            s.decision_choices = vec![-1; scenario.decisions.len()];
+        }
+        if s.decision_choices.len() != scenario.decisions.len()
+            || s.decision_choices
+                .iter()
+                .zip(&scenario.decisions)
+                .any(|(&c, d)| c < -1 || c >= d.choices.len() as i32)
+            || s.decision_queue
+                .iter()
+                .any(|&id| id >= scenario.decisions.len() || s.decision_choices[id] != -1)
+            || s.decision_queue
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != s.decision_queue.len()
+        {
+            return Err("戰役抉擇資料無效".into());
         }
         let size = self.data.width * self.data.height;
         // Version 1 saves made before the roster expansion contain five entries.
@@ -727,6 +833,9 @@ impl Game {
         self.losses = s.losses;
         self.event_rounds = s.event_rounds;
         self.mission_state = s.mission_state;
+        self.decision_choices = s.decision_choices;
+        self.decision_queue = s.decision_queue;
+        self.decision_selection = None;
         self.journal_open = false;
         self.journal_unread = false;
         self.briefing = false;
@@ -1689,7 +1798,11 @@ impl Game {
     }
 
     pub fn end_turn(&mut self) {
-        if self.arena.is_some() || self.won.is_some() || self.drawn {
+        if self.arena.is_some()
+            || self.won.is_some()
+            || self.drawn
+            || !self.decision_queue.is_empty()
+        {
             return;
         }
         self.selected = None;
@@ -1851,6 +1964,7 @@ impl Game {
             .into();
             return;
         }
+        self.queue_decisions();
         self.round += 1;
         self.begin(0);
         self.message = "蜀軍行動".into();
@@ -1860,6 +1974,97 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decisions_branch_and_apply_effects_once() {
+        for (choice, followup) in [(0, 1), (1, 2)] {
+            let mut game = Game::default();
+            game.round = 3;
+            game.queue_decisions();
+            game.queue_decisions();
+            assert_eq!(game.decision_queue, vec![0]);
+            let funds = game.funds[0];
+            let food = game.food[0];
+            game.select_decision(choice);
+            game.confirm_decision();
+            assert!(game.decision_queue.is_empty());
+            assert_eq!(game.decision_choices[0], choice as i32);
+            assert_eq!(
+                game.funds[0],
+                if choice == 0 { funds - 30 } else { funds + 45 }
+            );
+            assert_eq!(game.food[0], if choice == 0 { food } else { food - 20 });
+            game.confirm_decision();
+            game.round = 7;
+            game.queue_decisions();
+            assert_eq!(game.decision_queue, vec![followup]);
+        }
+    }
+
+    #[test]
+    fn decision_recovery_only_affects_player_units_and_respects_caps() {
+        let mut game = Game::default();
+        game.round = 3;
+        game.units[1].hp = 1;
+        game.units[1].soldiers = 1;
+        game.units[3].hp = 1;
+        let stats = game.attributes(0, game.units[1].kind, game.units[1].progress.level);
+        game.queue_decisions();
+        game.select_decision(0);
+        game.confirm_decision();
+        assert_eq!(game.units[1].soldiers, 1 + stats.capacity * 15 / 100);
+        assert_eq!(game.units[3].hp, 1);
+        assert!(game.units[1].soldiers <= stats.capacity);
+    }
+
+    #[test]
+    fn decision_costs_and_pending_save_are_validated() {
+        let mut game = Game::default();
+        game.round = 3;
+        game.queue_decisions();
+        game.funds[0] = 0;
+        game.food[0] = 0;
+        assert!(!game.can_choose_decision(0));
+        assert!(!game.can_choose_decision(1));
+        assert!(game.can_choose_decision(2));
+        game.select_decision(0);
+        assert_eq!(game.decision_selection, None);
+        let json = serde_json::to_string(&game.snapshot()).unwrap();
+        let mut restored = Game::default();
+        restored.restore_game(&json).unwrap();
+        assert_eq!(restored.decision_queue, vec![0]);
+        restored.select_decision(2);
+        restored.confirm_decision();
+        restored.round = 7;
+        restored.queue_decisions();
+        assert!(restored.decision_queue.is_empty());
+        let mut invalid = serde_json::to_value(restored.snapshot()).unwrap();
+        invalid["decision_queue"] = serde_json::json!([999]);
+        assert!(restored.restore_game(&invalid.to_string()).is_err());
+    }
+
+    #[test]
+    fn legacy_decision_data_and_content_are_valid() {
+        let mut game = Game::default();
+        let mut save = serde_json::to_value(game.snapshot()).unwrap();
+        save.as_object_mut().unwrap().remove("decision_choices");
+        save.as_object_mut().unwrap().remove("decision_queue");
+        game.restore_game(&save.to_string()).unwrap();
+        assert!(game.decision_choices.iter().all(|&c| c == -1));
+        for scenario in crate::campaign::scenarios() {
+            for (id, decision) in scenario.decisions.iter().enumerate() {
+                assert!(!decision.choices.is_empty() && decision.choices.len() <= 3);
+                if let Some(r) = &decision.requires {
+                    assert!(r.decision < id);
+                    assert!(r.choice < scenario.decisions[r.decision].choices.len());
+                }
+                assert!(decision
+                    .choices
+                    .iter()
+                    .any(|c| c.cost.funds == 0 && c.cost.food == 0));
+            }
+        }
+    }
 
     #[test]
     fn campaign_events_and_missions_reward_once_and_survive_save() {
@@ -2517,6 +2722,12 @@ mod tests {
         for _ in 0..30 {
             if game.won.is_some() || game.drawn {
                 break;
+            }
+            while !game.decision_queue.is_empty() {
+                let id = game.decision_queue[0];
+                let choice = if id == 0 { 2 } else { 1 };
+                game.select_decision(choice);
+                game.confirm_decision();
             }
             game.end_turn();
             while game.arena.is_some() {

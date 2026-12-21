@@ -159,6 +159,29 @@ fn input(
         }
         return;
     }
+    if !game.decision_queue.is_empty() {
+        if keys.just_pressed(KeyCode::Enter) {
+            game.confirm_decision();
+            return;
+        }
+        for (i, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3]
+            .into_iter()
+            .enumerate()
+        {
+            if keys.just_pressed(key) {
+                game.select_decision(i);
+                return;
+            }
+        }
+        if let Some(p) = pointer {
+            if (180. ..780.).contains(&p.x) && (280. ..550.).contains(&p.y) {
+                game.select_decision(((p.y - 280.) / 90.) as usize);
+            } else if (180. ..780.).contains(&p.x) && (600. ..660.).contains(&p.y) {
+                game.confirm_decision();
+            }
+        }
+        return;
+    }
     if game.journal_open {
         if keys.just_pressed(KeyCode::Escape)
             || keys.just_pressed(KeyCode::F4)
@@ -515,6 +538,73 @@ fn scale_text(windows: Query<&Window>, mut labels: Query<(&BaseFontSize, &mut Te
     }
 }
 
+fn draw_decision(commands: &mut Commands, game: &Game) {
+    let id = game.decision_queue[0];
+    let decision = &campaign::scenarios()[game.scenario].decisions[id];
+    panel(commands, 0., 0., 960., 720., "#142b29");
+    label(
+        commands,
+        format!("戰役請示　{}", decision.name),
+        180.,
+        95.,
+        32.,
+    );
+    label(commands, decision.text.clone(), 180., 155., 21.);
+    label(
+        commands,
+        "選擇後重按或按 Enter 確認。選擇將影響後續事件。".into(),
+        180.,
+        210.,
+        17.,
+    );
+    for (i, choice) in decision.choices.iter().enumerate() {
+        let y = 280. + i as f32 * 90.;
+        let available = game.can_choose_decision(i);
+        panel(
+            commands,
+            180.,
+            y,
+            600.,
+            82.,
+            if game.decision_selection == Some(i) {
+                "#42654d"
+            } else {
+                "#263d43"
+            },
+        );
+        label(
+            commands,
+            format!(
+                "[{}] {}{}",
+                i + 1,
+                choice.name,
+                if available { "" } else { "　資源不足" }
+            ),
+            195.,
+            y + 5.,
+            20.,
+        );
+        label(commands, choice.text.clone(), 195., y + 32., 15.);
+        label(
+            commands,
+            format!(
+                "消耗軍費 {}／糧草 {}　獲軍費 {}／糧草 {}　回復體力 {}%／兵力 {}%",
+                choice.cost.funds,
+                choice.cost.food,
+                choice.reward.funds,
+                choice.reward.food,
+                choice.heal,
+                choice.supply
+            ),
+            195.,
+            y + 52.,
+            13.,
+        );
+    }
+    panel(commands, 180., 600., 600., 60., "#42654d");
+    label(commands, "[Enter] 確認選擇".into(), 195., 615., 20.);
+}
+
 fn draw_journal(commands: &mut Commands, game: &Game) {
     let scenario = &campaign::scenarios()[game.scenario];
     panel(commands, 0., 0., 960., 720., "#142b29");
@@ -576,6 +666,29 @@ fn draw_journal(commands: &mut Commands, game: &Game) {
             15.,
         );
         y += 80.;
+    }
+    let decisions = &scenario.decisions;
+    let history: Vec<_> = game
+        .decision_choices
+        .iter()
+        .enumerate()
+        .filter(|(_, &choice)| choice >= 0)
+        .collect();
+    if !history.is_empty() {
+        label(commands, "請示紀錄".into(), 180., 505., 18.);
+        for (line, (id, &choice)) in history.into_iter().rev().take(3).enumerate() {
+            let decision = &decisions[id];
+            label(
+                commands,
+                format!(
+                    "{}　{}",
+                    decision.name, decision.choices[choice as usize].name
+                ),
+                200.,
+                530. + line as f32 * 24.,
+                15.,
+            );
+        }
     }
     panel(commands, 180., 625., 600., 55., "#42654d");
     label(commands, "[Esc] 返回戰場".into(), 200., 640., 20.);
@@ -748,6 +861,10 @@ fn draw(
     label(&mut commands, mute_label.into(), 755., 72., 16.);
     if let Some(arena) = &game.arena {
         draw_arena(&mut commands, arena, &assets);
+        return;
+    }
+    if !game.decision_queue.is_empty() {
+        draw_decision(&mut commands, &game);
         return;
     }
     if game.journal_open {

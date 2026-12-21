@@ -14,6 +14,8 @@ pub struct Scenario {
     pub events: Vec<Event>,
     #[serde(default)]
     pub missions: Vec<Mission>,
+    #[serde(default)]
+    pub decisions: Vec<Decision>,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +81,31 @@ pub struct Mission {
     pub condition: Condition,
     pub deadline: u32,
     pub reward: Reward,
+}
+
+#[derive(Deserialize)]
+pub struct Decision {
+    pub name: String,
+    pub text: String,
+    pub round: u32,
+    pub requires: Option<DecisionRequirement>,
+    pub choices: Vec<DecisionChoice>,
+}
+
+#[derive(Deserialize)]
+pub struct DecisionRequirement {
+    pub decision: usize,
+    pub choice: usize,
+}
+
+#[derive(Deserialize)]
+pub struct DecisionChoice {
+    pub name: String,
+    pub text: String,
+    pub cost: Reward,
+    pub reward: Reward,
+    pub heal: u32,
+    pub supply: u32,
 }
 
 #[derive(Deserialize)]

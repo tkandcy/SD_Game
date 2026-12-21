@@ -73,6 +73,135 @@
           "food": 25
         }
       }
+    ],
+    "decisions": [
+      {
+        "name": "荊州來使",
+        "text": "斥候請示如何處理城中送來的情報。",
+        "round": 3,
+        "choices": [
+          {
+            "name": "派兵接應",
+            "text": "消耗軍費，為部隊補充兵力。",
+            "cost": {
+              "funds": 30,
+              "food": 0
+            },
+            "reward": {
+              "funds": 0,
+              "food": 0
+            },
+            "heal": 0,
+            "supply": 15
+          },
+          {
+            "name": "撥糧安置",
+            "text": "消耗糧草，換取軍費及體力恢復。",
+            "cost": {
+              "funds": 0,
+              "food": 20
+            },
+            "reward": {
+              "funds": 45,
+              "food": 0
+            },
+            "heal": 15,
+            "supply": 0
+          },
+          {
+            "name": "暫緩處理",
+            "text": "保留現有資源，結束請示。",
+            "cost": {
+              "funds": 0,
+              "food": 0
+            },
+            "reward": {
+              "funds": 0,
+              "food": 0
+            },
+            "heal": 0,
+            "supply": 0
+          }
+        ]
+      },
+      {
+        "name": "接應斥候",
+        "text": "先前派出的隊伍送回消息。",
+        "round": 7,
+        "requires": {
+          "decision": 0,
+          "choice": 0
+        },
+        "choices": [
+          {
+            "name": "加強接應",
+            "text": "支付軍費，為全軍補兵。",
+            "cost": {
+              "funds": 35,
+              "food": 0
+            },
+            "reward": {
+              "funds": 0,
+              "food": 20
+            },
+            "heal": 0,
+            "supply": 10
+          },
+          {
+            "name": "接收回報",
+            "text": "收取隊伍帶回的補給。",
+            "cost": {
+              "funds": 0,
+              "food": 0
+            },
+            "reward": {
+              "funds": 25,
+              "food": 15
+            },
+            "heal": 0,
+            "supply": 0
+          }
+        ]
+      },
+      {
+        "name": "安置鄉民",
+        "text": "獲安置的居民帶來補給消息。",
+        "round": 7,
+        "requires": {
+          "decision": 0,
+          "choice": 1
+        },
+        "choices": [
+          {
+            "name": "慰勞部隊",
+            "text": "支付糧草，恢復全軍體力。",
+            "cost": {
+              "funds": 0,
+              "food": 15
+            },
+            "reward": {
+              "funds": 0,
+              "food": 0
+            },
+            "heal": 25,
+            "supply": 0
+          },
+          {
+            "name": "收取補給",
+            "text": "接收送來的軍費及糧草。",
+            "cost": {
+              "funds": 0,
+              "food": 0
+            },
+            "reward": {
+              "funds": 20,
+              "food": 25
+            },
+            "heal": 0,
+            "supply": 0
+          }
+        ]
+      }
     ]
   },
   {
@@ -265,6 +394,135 @@
           "funds": 50,
           "food": 25
         }
+      }
+    ],
+    "decisions": [
+      {
+        "name": "北岸渡船",
+        "text": "渡口船夫請求軍中協助。",
+        "round": 3,
+        "choices": [
+          {
+            "name": "徵調渡船",
+            "text": "消耗軍費，為部隊補充兵力。",
+            "cost": {
+              "funds": 30,
+              "food": 0
+            },
+            "reward": {
+              "funds": 0,
+              "food": 0
+            },
+            "heal": 0,
+            "supply": 15
+          },
+          {
+            "name": "護送船隊",
+            "text": "消耗糧草，換取軍費及體力恢復。",
+            "cost": {
+              "funds": 0,
+              "food": 20
+            },
+            "reward": {
+              "funds": 45,
+              "food": 0
+            },
+            "heal": 15,
+            "supply": 0
+          },
+          {
+            "name": "暫緩處理",
+            "text": "保留現有資源，結束請示。",
+            "cost": {
+              "funds": 0,
+              "food": 0
+            },
+            "reward": {
+              "funds": 0,
+              "food": 0
+            },
+            "heal": 0,
+            "supply": 0
+          }
+        ]
+      },
+      {
+        "name": "渡口回報",
+        "text": "先前派出的隊伍送回消息。",
+        "round": 7,
+        "requires": {
+          "decision": 0,
+          "choice": 0
+        },
+        "choices": [
+          {
+            "name": "加強接應",
+            "text": "支付軍費，為全軍補兵。",
+            "cost": {
+              "funds": 35,
+              "food": 0
+            },
+            "reward": {
+              "funds": 0,
+              "food": 20
+            },
+            "heal": 0,
+            "supply": 10
+          },
+          {
+            "name": "接收回報",
+            "text": "收取隊伍帶回的補給。",
+            "cost": {
+              "funds": 0,
+              "food": 0
+            },
+            "reward": {
+              "funds": 25,
+              "food": 15
+            },
+            "heal": 0,
+            "supply": 0
+          }
+        ]
+      },
+      {
+        "name": "船隊來援",
+        "text": "獲安置的居民帶來補給消息。",
+        "round": 7,
+        "requires": {
+          "decision": 0,
+          "choice": 1
+        },
+        "choices": [
+          {
+            "name": "慰勞部隊",
+            "text": "支付糧草，恢復全軍體力。",
+            "cost": {
+              "funds": 0,
+              "food": 15
+            },
+            "reward": {
+              "funds": 0,
+              "food": 0
+            },
+            "heal": 25,
+            "supply": 0
+          },
+          {
+            "name": "收取補給",
+            "text": "接收送來的軍費及糧草。",
+            "cost": {
+              "funds": 0,
+              "food": 0
+            },
+            "reward": {
+              "funds": 20,
+              "food": 25
+            },
+            "heal": 0,
+            "supply": 0
+          }
+        ]
       }
     ]
   },
@@ -503,6 +761,135 @@
           "funds": 50,
           "food": 25
         }
+      }
+    ],
+    "decisions": [
+      {
+        "name": "山道嚮導",
+        "text": "山民願意帶路，軍中須決定安排。",
+        "round": 3,
+        "choices": [
+          {
+            "name": "聘請嚮導",
+            "text": "消耗軍費，為部隊補充兵力。",
+            "cost": {
+              "funds": 30,
+              "food": 0
+            },
+            "reward": {
+              "funds": 0,
+              "food": 0
+            },
+            "heal": 0,
+            "supply": 15
+          },
+          {
+            "name": "補給山民",
+            "text": "消耗糧草，換取軍費及體力恢復。",
+            "cost": {
+              "funds": 0,
+              "food": 20
+            },
+            "reward": {
+              "funds": 45,
+              "food": 0
+            },
+            "heal": 15,
+            "supply": 0
+          },
+          {
+            "name": "暫緩處理",
+            "text": "保留現有資源，結束請示。",
+            "cost": {
+              "funds": 0,
+              "food": 0
+            },
+            "reward": {
+              "funds": 0,
+              "food": 0
+            },
+            "heal": 0,
+            "supply": 0
+          }
+        ]
+      },
+      {
+        "name": "嚮導回報",
+        "text": "先前派出的隊伍送回消息。",
+        "round": 7,
+        "requires": {
+          "decision": 0,
+          "choice": 0
+        },
+        "choices": [
+          {
+            "name": "加強接應",
+            "text": "支付軍費，為全軍補兵。",
+            "cost": {
+              "funds": 35,
+              "food": 0
+            },
+            "reward": {
+              "funds": 0,
+              "food": 20
+            },
+            "heal": 0,
+            "supply": 10
+          },
+          {
+            "name": "接收回報",
+            "text": "收取隊伍帶回的補給。",
+            "cost": {
+              "funds": 0,
+              "food": 0
+            },
+            "reward": {
+              "funds": 25,
+              "food": 15
+            },
+            "heal": 0,
+            "supply": 0
+          }
+        ]
+      },
+      {
+        "name": "山民來援",
+        "text": "獲安置的居民帶來補給消息。",
+        "round": 7,
+        "requires": {
+          "decision": 0,
+          "choice": 1
+        },
+        "choices": [
+          {
+            "name": "慰勞部隊",
+            "text": "支付糧草，恢復全軍體力。",
+            "cost": {
+              "funds": 0,
+              "food": 15
+            },
+            "reward": {
+              "funds": 0,
+              "food": 0
+            },
+            "heal": 25,
+            "supply": 0
+          },
+          {
+            "name": "收取補給",
+            "text": "接收送來的軍費及糧草。",
+            "cost": {
+              "funds": 0,
+              "food": 0
+            },
+            "reward": {
+              "funds": 20,
+              "food": 25
+            },
+            "heal": 0,
+            "supply": 0
+          }
+        ]
       }
     ]
   }
