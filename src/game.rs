@@ -85,6 +85,10 @@ pub struct Tactic {
     pub mp: u32,
     pub range: usize,
     pub effect: String,
+    #[serde(default)]
+    pub side: Option<usize>,
+    #[serde(default)]
+    pub kind: Option<usize>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -172,11 +176,11 @@ pub struct Game {
     rules: Rules,
     pub camera: (usize, usize),
     pub pending: Option<(usize, usize)>,
-    roster: [[Progress; 5]; 2],
+    roster: Vec<Vec<Progress>>,
     pub tactics_actor: Option<usize>,
     pub tactic_choice: Option<usize>,
     rng: u32,
-    rest_until: [[u32; 5]; 2],
+    rest_until: Vec<Vec<u32>>,
     pub load_armed: bool,
 }
 
@@ -188,8 +192,8 @@ struct SaveData {
     funds: [u32; 2],
     food: [u32; 2],
     queue: Vec<Order>,
-    roster: [[Progress; 5]; 2],
-    rest_until: [[u32; 5]; 2],
+    roster: Vec<Vec<Progress>>,
+    rest_until: Vec<Vec<u32>>,
     round: u32,
     difficulty: usize,
     won: Option<usize>,
@@ -203,7 +207,10 @@ impl Default for Game {
             .expect("Invalid assets/frontier.json");
         let size = data.width * data.height;
         assert_eq!((data.width, data.height), (24, 16));
-        assert!(data.attributes.len() == 2 && data.attributes.iter().all(|a| a.len() == 5));
+        assert!(
+            data.attributes.len() == 2
+                && data.attributes.iter().all(|a| a.len() == data.units.len())
+        );
         assert!(data
             .bases
             .iter()
@@ -212,7 +219,8 @@ impl Default for Game {
             .chain(&data.water)
             .chain(&data.forest)
             .all(|&pos| pos < size));
-        assert_eq!(data.units.len(), 5);
+        assert!(data.units.len() >= 5);
+        let roster_size = data.units.len();
         assert!(data.forest_defense_percent <= 90);
         assert!(data
             .starting_cities
@@ -255,11 +263,11 @@ impl Default for Game {
             rules: Rules::load(),
             camera: (0, 4),
             pending: None,
-            roster: [[Progress::default(); 5]; 2],
+            roster: vec![vec![Progress::default(); roster_size]; 2],
             tactics_actor: None,
             tactic_choice: None,
             rng: 1234567,
-            rest_until: [[0; 5]; 2],
+            rest_until: vec![vec![0; roster_size]; 2],
             load_armed: false,
         };
         for side in 0..2 {
@@ -283,8 +291,8 @@ impl Game {
             funds: self.funds,
             food: self.food,
             queue: self.queue.clone(),
-            roster: self.roster,
-            rest_until: self.rest_until,
+            roster: self.roster.clone(),
+            rest_until: self.rest_until.clone(),
             round: self.round,
             difficulty: self.difficulty,
             won: self.won,
@@ -332,6 +340,24 @@ impl Game {
     fn restore_game(&mut self, json: &str) -> Result<(), String> {
         let mut s: SaveData = serde_json::from_str(json).map_err(|e| e.to_string())?;
         let size = self.data.width * self.data.height;
+        // Version 1 saves made before the roster expansion contain five entries.
+        if s.roster.len() == 2 && s.rest_until.len() == 2 {
+            for side in 0..2 {
+                if s.roster[side].len() == 5 && s.rest_until[side].len() == 5 {
+                    s.roster[side].resize(self.data.units.len(), Progress::default());
+                    s.rest_until[side].resize(self.data.units.len(), 0);
+                }
+            }
+        }
+        if s.roster.len() != 2
+            || s.rest_until.len() != 2
+            || s.roster.iter().any(|r| r.len() != self.data.units.len())
+            || s.rest_until
+                .iter()
+                .any(|r| r.len() != self.data.units.len())
+        {
+            return Err("名冊格式無效".into());
+        }
         if s.version != 1
             || s.owner.len() != size
             || s.round == 0
@@ -340,16 +366,18 @@ impl Game {
             || s.owner.iter().flatten().any(|&side| side > 1)
             || s.units.iter().any(|u| {
                 u.side > 1
-                    || u.kind >= 5
+                    || u.kind >= self.data.units.len()
                     || u.pos >= size
                     || !(1..=99).contains(&u.progress.level)
                     || u.progress.exp >= 100
                     || u.hp == 0
                     || u.soldiers == 0
             })
-            || s.queue
-                .iter()
-                .any(|o| o.side > 1 || o.kind >= 5 || !self.data.barracks.contains(&o.site))
+            || s.queue.iter().any(|o| {
+                o.side > 1
+                    || o.kind >= self.data.units.len()
+                    || !self.data.barracks.contains(&o.site)
+            })
             || s.roster
                 .iter()
                 .flatten()
@@ -681,7 +709,7 @@ impl Game {
         p.level = (p.level + total / 100).min(99);
         p.exp = if p.level == 99 { 0 } else { total % 100 };
         let progress = *p;
-        if kind != 4 {
+        if !self.data.units[kind].infantry {
             self.roster[side][kind] = progress;
         }
         let new = self.attributes(side, kind, progress.level);
@@ -706,9 +734,25 @@ impl Game {
     }
 
     pub fn choose_tactic(&mut self, choice: usize) {
-        if self.tactics_actor.is_some() && choice < self.data.tactics.len() {
-            self.tactic_choice = Some(choice);
+        if let Some(&index) = self.available_tactics().get(choice) {
+            self.tactic_choice = Some(index);
         }
+    }
+
+    pub fn available_tactics(&self) -> Vec<usize> {
+        let Some(id) = self.tactics_actor else {
+            return Vec::new();
+        };
+        let u = &self.units[id];
+        self.data
+            .tactics
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                t.side.is_none_or(|s| s == u.side) && t.kind.is_none_or(|k| k == u.kind)
+            })
+            .map(|(i, _)| i)
+            .collect()
     }
 
     fn distance(&self, a: usize, b: usize) -> usize {
@@ -724,9 +768,14 @@ impl Game {
         ) else {
             return false;
         };
-        let friendly = matches!(t.effect.as_str(), "heal" | "defense" | "attack" | "move");
+        let friendly = matches!(
+            t.effect.as_str(),
+            "heal" | "defense" | "attack" | "move" | "benevolence" | "dominion"
+        );
         if a.moved
             || a.kind == 3
+            || t.side.is_some_and(|s| s != a.side)
+            || t.kind.is_some_and(|k| k != a.kind)
             || a.mp < t.mp
             || self.distance(a.pos, b.pos) > t.range
             || (a.side == b.side) != friendly
@@ -763,6 +812,29 @@ impl Game {
                 }
                 "heal" => {
                     self.units[target].hp = (self.units[target].hp + y.hp * 30 / 100).min(y.hp)
+                }
+                "benevolence" => {
+                    let u = &mut self.units[target];
+                    u.hp = (u.hp + y.hp * 30 / 100).min(y.hp);
+                    u.soldiers = (u.soldiers + y.capacity * 15 / 100).min(y.capacity);
+                }
+                "dominion" => {
+                    let u = &mut self.units[target];
+                    u.attack_buff = true;
+                    u.defense_buff = true;
+                    u.move_buff = false;
+                    u.buff_until = self.round + 2;
+                }
+                "cunning" | "hawk" => {
+                    let percent = if effect == "cunning" { 25 } else { 15 };
+                    let u = &mut self.units[target];
+                    u.soldiers = u
+                        .soldiers
+                        .saturating_sub((u.soldiers * percent / 100).max(1));
+                    u.stunned_until = self.round + u32::from(u.side == 0);
+                    if effect == "hawk" {
+                        u.mp = u.mp.saturating_sub(15);
+                    }
                 }
                 "defense" | "attack" | "move" => {
                     let u = &mut self.units[target];
@@ -817,7 +889,7 @@ impl Game {
 
     fn retire(&mut self, id: usize) {
         let unit = self.units.remove(id);
-        if unit.kind < 3 {
+        if unit.kind != 3 && !self.data.units[unit.kind].infantry {
             self.roster[unit.side][unit.kind] = unit.progress;
             self.rest_until[unit.side][unit.kind] = self.round + self.data.supply.rest_turns;
         }
@@ -1265,7 +1337,7 @@ impl Game {
                 index += 1;
             }
         }
-        for kind in 0..3 {
+        for kind in 0..self.data.units.len() {
             let until = self.rest_until[side][kind];
             if until == 0 || self.round < until {
                 continue;
@@ -1307,6 +1379,40 @@ impl Game {
             let strength = (self.units[id].soldiers as f32 / stats.capacity as f32)
                 .min(self.units[id].hp as f32 / stats.hp as f32);
             let retreating = strength < self.data.strategy[self.difficulty].retreat;
+            if !retreating && self.difficulty >= 1 {
+                let special = self
+                    .data
+                    .tactics
+                    .iter()
+                    .enumerate()
+                    .find(|(_, t)| t.side == Some(1) && t.kind == Some(self.units[id].kind));
+                if let Some((choice, tactic)) = special {
+                    let target = if tactic.effect == "benevolence" || tactic.effect == "dominion" {
+                        let u = &self.units[id];
+                        let useful = if tactic.effect == "benevolence" {
+                            strength < 0.9
+                        } else {
+                            !u.attack_buff
+                        };
+                        useful.then_some(id)
+                    } else {
+                        self.units
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, u)| u.side == 0)
+                            .filter(|(_, u)| {
+                                self.distance(self.units[id].pos, u.pos) <= tactic.range
+                            })
+                            .min_by_key(|(_, u)| u.soldiers)
+                            .map(|(i, _)| i)
+                    };
+                    if let Some(target) = target {
+                        if self.cast_tactic(id, target, choice) {
+                            continue;
+                        }
+                    }
+                }
+            }
             let tactic_target = self
                 .units
                 .iter()
@@ -1355,9 +1461,14 @@ impl Game {
             let kind = self
                 .recruitable_kinds()
                 .into_iter()
-                .filter(|&kind| kind <= max_model || self.data.units[kind].infantry)
                 .filter(|&kind| {
-                    kind == 4
+                    kind <= max_model
+                        || self.data.units[kind].infantry
+                        || (kind == 5 && self.difficulty >= 1)
+                        || (kind == 6 && self.difficulty >= 2)
+                })
+                .filter(|&kind| {
+                    self.data.units[kind].infantry
                         || (self.rest_until[1][kind] == 0
                             && !self.units.iter().any(|u| u.side == 1 && u.kind == kind)
                             && !self.queue.iter().any(|o| o.side == 1 && o.kind == kind))
@@ -1410,6 +1521,40 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exclusive_tactics_are_restricted_and_heal() {
+        let mut game = Game::default();
+        let pos = game.data.starting_cities[0];
+        game.spawn(0, pos, 5, false);
+        let id = game.units.len() - 1;
+        let max_hp = game.attributes(0, 5, 1).hp;
+        game.units[id].hp = 1;
+        game.selected = Some(id);
+        game.tactics_actor = Some(id);
+        assert!(game.available_tactics().contains(&8));
+        assert!(!game.available_tactics().contains(&10));
+        assert!(!game.cast_tactic(id, id, 10));
+        assert!(game.cast_tactic(id, id, 8));
+        assert_eq!(game.units[id].hp, 1 + max_hp * 30 / 100);
+        assert!(game.units[id].moved);
+    }
+
+    #[test]
+    fn legacy_roster_migrates_without_losing_progress() {
+        let mut game = Game::default();
+        game.award(1, 120);
+        let mut save = serde_json::to_value(game.snapshot()).unwrap();
+        for key in ["roster", "rest_until"] {
+            for side in save[key].as_array_mut().unwrap() {
+                side.as_array_mut().unwrap().truncate(5);
+            }
+        }
+        let json = serde_json::to_string(&save).unwrap();
+        game.restore_game(&json).unwrap();
+        assert_eq!(game.roster[0].len(), game.data.units.len());
+        assert_eq!(game.units[1].progress.level, 2);
+    }
 
     #[test]
     fn supply_costs_resources_and_consumes_action() {

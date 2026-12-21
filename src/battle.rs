@@ -222,7 +222,11 @@ impl Fighter {
     }
 
     pub fn wave_shape(&self) -> u8 {
-        if self.weapon_name.contains("錘") {
+        if self.weapon_name.contains("扇") {
+            5
+        } else if self.weapon_name.contains("劍") {
+            6
+        } else if self.weapon_name.contains("錘") {
             3
         } else if self.weapon_name.contains("蛇") {
             4

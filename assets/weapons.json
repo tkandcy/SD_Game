@@ -88,6 +88,34 @@
         "speed": 360,
         "range": 50
       }
+    ],
+    [
+      {
+        "damage": 12,
+        "cooldown": 0.45,
+        "speed": 560,
+        "range": 430
+      },
+      {
+        "damage": 20,
+        "cooldown": 0.75,
+        "speed": 380,
+        "range": 60
+      }
+    ],
+    [
+      {
+        "damage": 8,
+        "cooldown": 0.5,
+        "speed": 580,
+        "range": 470
+      },
+      {
+        "damage": 12,
+        "cooldown": 0.8,
+        "speed": 370,
+        "range": 55
+      }
     ]
   ],
   "combat": {

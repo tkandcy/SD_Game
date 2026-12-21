@@ -87,3 +87,8 @@ assets/weapons.json 的 combat 區段集中設定格距、爆炸半徑、扣血�
 ## 補兵與存檔
 
 選中己方據點內部隊按 P 補兵。地圖按 V 存檔，按 O 兩次讀檔。Windows 存於 saves/quick.json，網頁存於瀏覽器本機空間。
+
+
+## 第 4G 階段武將
+
+蜀軍新增劉備、諸葛亮，魏軍新增曹操、司馬懿。選擇己方兵營後按 1 至 6 招募。選擇武將後按 M 開啟計謀，以 1 至 9 選擇，再點選目標。專屬計謀與數值詳見 DESIGN.md 及 assets/frontier.json。

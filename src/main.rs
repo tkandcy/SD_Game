@@ -196,6 +196,7 @@ fn input(
             KeyCode::Digit6,
             KeyCode::Digit7,
             KeyCode::Digit8,
+            KeyCode::Digit9,
         ]
         .into_iter()
         .enumerate()
@@ -207,9 +208,9 @@ fn input(
         }
         if let Some(p) = pointer {
             if (72. ..888.).contains(&p.x) && (600. ..656.).contains(&p.y) {
-                let col = ((p.x - 72.) / 204.) as usize;
+                let col = ((p.x - 72.) / 163.) as usize;
                 let row = ((p.y - 600.) / 28.) as usize;
-                game.choose_tactic(row * 4 + col);
+                game.choose_tactic(row * 5 + col);
                 return;
             }
         }
@@ -271,6 +272,8 @@ fn input(
         KeyCode::Digit2,
         KeyCode::Digit3,
         KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
     ]
     .into_iter()
     .enumerate()
@@ -288,8 +291,8 @@ fn input(
             let pos = (row + game.camera.1) * game.data.width + col + game.camera.0;
             game.click(pos);
         } else if (600. ..656.).contains(&pos.y) && (72. ..888.).contains(&pos.x) {
-            let button = ((pos.x - 72.) / 160.) as usize;
-            if button >= kinds.len() {
+            let button = ((pos.x - 72.) / 104.) as usize;
+            if pos.x >= 712. {
                 if over {
                     *game = Game::default();
                 } else {
@@ -579,16 +582,17 @@ fn draw(
             label(&mut commands, title.into(), x + 8., 614., 18.);
         }
     } else if game.tactics_actor.is_some() {
-        for (i, tactic) in game.data.tactics.iter().enumerate() {
-            let x = 72. + (i % 4) as f32 * 204.;
-            let y = 600. + (i / 4) as f32 * 28.;
+        for (i, index) in game.available_tactics().into_iter().enumerate() {
+            let tactic = &game.data.tactics[index];
+            let x = 72. + (i % 5) as f32 * 163.;
+            let y = 600. + (i / 5) as f32 * 28.;
             panel(
                 &mut commands,
                 x,
                 y,
-                198.,
+                158.,
                 26.,
-                if game.tactic_choice == Some(i) {
+                if game.tactic_choice == Some(index) {
                     "#42654d"
                 } else {
                     "#263d43"
@@ -613,23 +617,23 @@ fn draw(
             let unit = &game.data.units[kind];
             panel(
                 &mut commands,
-                72. + 160. * slot as f32,
+                72. + 104. * slot as f32,
                 600.,
-                150.,
+                100.,
                 56.,
                 "#263d43",
             );
             label(
                 &mut commands,
                 format!("[{}] {}", slot + 1, unit.name),
-                80. + 160. * slot as f32,
+                76. + 104. * slot as f32,
                 602.,
                 16.,
             );
             label(
                 &mut commands,
                 format!("軍費 {}／糧草 {}", unit.cost.unwrap_or(0), unit.food_cost),
-                80. + 160. * slot as f32,
+                76. + 104. * slot as f32,
                 628.,
                 11.,
             );
@@ -1117,6 +1121,8 @@ fn draw_arena(commands: &mut Commands, arena: &battle::Arena, assets: &AssetServ
         for i in -12i32..=12 {
             let t = i as f32 / 12.;
             let (forward, sideways) = match shot.shape {
+                5 => (20. * (1. - t.abs() * 0.5), t * 23.),
+                6 => (28. * (1. - t.abs()), t * 5.),
                 1 => (12. * (1. - t * t), t * 23.),
                 3 => (16. * (1. - t * t).sqrt(), t * 17.),
                 4 => (t * 28., (t * 7.).sin() * 10.),

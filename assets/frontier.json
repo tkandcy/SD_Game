@@ -151,6 +151,24 @@
       "movement": 5,
       "power": 10,
       "infantry": true
+    },
+    {
+      "name": "劉備",
+      "weapon": "雌雄雙劍",
+      "cost": 280,
+      "food_cost": 55,
+      "turns": 2,
+      "movement": 4,
+      "power": 24
+    },
+    {
+      "name": "諸葛亮",
+      "weapon": "白羽扇",
+      "cost": 320,
+      "food_cost": 55,
+      "turns": 2,
+      "movement": 4,
+      "power": 16
     }
   ],
   "enemy_names": [
@@ -158,14 +176,18 @@
     "張遼",
     "許褚",
     "呂布",
-    "步兵"
+    "步兵",
+    "曹操",
+    "司馬懿"
   ],
   "enemy_weapons": [
     "蒼狼刀",
     "月牙戟",
     "虎嘯重錘",
     "方天畫戟",
-    "制式長槍"
+    "制式長槍",
+    "倚天劍",
+    "玄羽扇"
   ],
   "animations": [
     [
@@ -173,14 +195,18 @@
       "art/animations/guan.png",
       "art/animations/zhang.png",
       "art/animations/lubu.png",
-      "art/animations/shu_infantry.png"
+      "art/animations/shu_infantry.png",
+      "art/animations/liu.png",
+      "art/animations/zhuge.png"
     ],
     [
       "art/animations/xiahou.png",
       "art/animations/liao.png",
       "art/animations/xuchu.png",
       "art/animations/lubu.png",
-      "art/animations/wei_infantry.png"
+      "art/animations/wei_infantry.png",
+      "art/animations/cao.png",
+      "art/animations/sima.png"
     ]
   ],
   "starting_food": 120,
@@ -251,6 +277,24 @@
         "attack": 45,
         "defense": 45,
         "capacity": 800
+      },
+      {
+        "martial": 75,
+        "intelligence": 80,
+        "hp": 110,
+        "mp": 80,
+        "attack": 72,
+        "defense": 78,
+        "capacity": 1500
+      },
+      {
+        "martial": 38,
+        "intelligence": 100,
+        "hp": 80,
+        "mp": 150,
+        "attack": 45,
+        "defense": 65,
+        "capacity": 1500
       }
     ],
     [
@@ -298,6 +342,24 @@
         "attack": 45,
         "defense": 45,
         "capacity": 800
+      },
+      {
+        "martial": 72,
+        "intelligence": 94,
+        "hp": 115,
+        "mp": 110,
+        "attack": 78,
+        "defense": 85,
+        "capacity": 1600
+      },
+      {
+        "martial": 63,
+        "intelligence": 99,
+        "hp": 90,
+        "mp": 145,
+        "attack": 58,
+        "defense": 75,
+        "capacity": 1500
       }
     ]
   ],
@@ -356,6 +418,38 @@
       "mp": 15,
       "range": 2,
       "effect": "move"
+    },
+    {
+      "name": "仁德",
+      "mp": 25,
+      "range": 2,
+      "effect": "benevolence",
+      "side": 0,
+      "kind": 5
+    },
+    {
+      "name": "臥龍",
+      "mp": 35,
+      "range": 4,
+      "effect": "cunning",
+      "side": 0,
+      "kind": 6
+    },
+    {
+      "name": "奸雄",
+      "mp": 25,
+      "range": 2,
+      "effect": "dominion",
+      "side": 1,
+      "kind": 5
+    },
+    {
+      "name": "鷹顧",
+      "mp": 35,
+      "range": 4,
+      "effect": "hawk",
+      "side": 1,
+      "kind": 6
     }
   ],
   "supply": {
