@@ -108,10 +108,11 @@
 
 - 加入能力成長、普通攻擊、反擊、單挑選擇及 24 × 16 地圖。
 - Windows 原生建置成功，48 項測試通過。Trunk 網頁建置及 Pages 子目錄資源檢查通過。
-- 建置期間磁碟空間不足，清理 Rust 快取後重建。網頁輸出已隨快取清理，需重新建置或使用 Pages 部署。
+- 建置期間磁碟空間不足，清理 Rust 快取後重建。網頁由 GitHub Pages 提供試玩。
 - 跨關卡保存需待存檔系統及關卡實作。計謀施放與補兵留待第 4D／4E 階段。
 - 尚未進行人工完整對局驗收。
 
 ### Pages 建置修正
 
-- 首次部署因 wasm-opt 未啟用 bulk memory 驗證而失敗。已停用 Trunk 額外的 wasm-opt，Rust release 最佳化維持啟用。重新部署結果待 GitHub Actions 驗證。
+- 首次部署因 wasm-opt 未啟用 bulk memory 驗證而失敗。已停用 Trunk 額外的 wasm-opt，Rust release 最佳化維持啟用。重新部署成功，頁面、JavaScript 及 WebAssembly 均回應 HTTP 200。
+- 部署紀錄 https://github.com/tkandcy/SD_Game/actions/runs/50865918607
