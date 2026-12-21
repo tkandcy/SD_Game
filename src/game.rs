@@ -187,6 +187,12 @@ pub struct Game {
     pub menu: Option<Menu>,
     pub menu_choice: Option<usize>,
     profile_saved: usize,
+    pub briefing: bool,
+    pub result_dismissed: bool,
+    pub hold: [u32; 2],
+    pub losses: [u32; 2],
+    pub best_ranks: Vec<u8>,
+    result_recorded: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -202,6 +208,10 @@ struct SaveData {
     scenario: usize,
     #[serde(default)]
     unlocked: usize,
+    #[serde(default)]
+    hold: [u32; 2],
+    #[serde(default)]
+    losses: [u32; 2],
     version: u32,
     units: Vec<Unit>,
     owner: Vec<Option<usize>>,
@@ -296,6 +306,12 @@ impl Game {
             menu: None,
             menu_choice: None,
             profile_saved: scenario,
+            briefing: true,
+            result_dismissed: false,
+            hold: [0; 2],
+            losses: [0; 2],
+            best_ranks: vec![0; crate::campaign::scenarios().len()],
+            result_recorded: false,
         };
         for side in 0..2 {
             let base = game.data.bases[side];
@@ -314,14 +330,29 @@ impl Game {
         if let Ok(raw) = crate::save::read_profile() {
             if let Ok(n) = serde_json::from_str::<usize>(&raw) {
                 self.unlocked = n.min(crate::campaign::scenarios().len() - 1);
-                self.profile_saved = self.unlocked;
+            } else if let Ok(profile) = serde_json::from_str::<serde_json::Value>(&raw) {
+                self.unlocked = profile["unlocked"].as_u64().unwrap_or(0) as usize;
+                self.unlocked = self.unlocked.min(crate::campaign::scenarios().len() - 1);
+                if let Ok(ranks) = serde_json::from_value::<Vec<u8>>(profile["ranks"].clone()) {
+                    for (dest, rank) in self.best_ranks.iter_mut().zip(ranks) {
+                        *dest = rank.min(3);
+                    }
+                }
             }
+            self.profile_saved = self.unlocked;
         }
     }
 
+    pub fn grade(&self) -> u8 {
+        crate::campaign::scenarios()[self.scenario].grade(
+            self.won == Some(0),
+            self.round,
+            self.losses[0],
+        )
+    }
+
     pub fn needs_campaign_sync(&self) -> bool {
-        (self.won == Some(0)
-            && self.unlocked < (self.scenario + 1).min(crate::campaign::scenarios().len() - 1))
+        ((self.won.is_some() || self.drawn) && !self.result_recorded)
             || self.unlocked > self.profile_saved
     }
 
@@ -331,13 +362,52 @@ impl Game {
                 .unlocked
                 .max((self.scenario + 1).min(crate::campaign::scenarios().len() - 1));
         }
-        if self.unlocked > self.profile_saved {
-            match crate::save::write_profile(&self.unlocked.to_string()) {
+        if (self.won.is_some() || self.drawn) && !self.result_recorded {
+            self.result_recorded = true;
+            if self.won == Some(0) {
+                self.best_ranks[self.scenario] = self.best_ranks[self.scenario].max(self.grade());
+            }
+            let profile = serde_json::json!({"unlocked": self.unlocked, "ranks": self.best_ranks});
+            match crate::save::write_profile(&profile.to_string()) {
                 Ok(()) => self.profile_saved = self.unlocked,
                 Err(e) => {
                     self.profile_saved = self.unlocked;
                     self.message = format!("戰役進度儲存失敗　{e}");
                 }
+            }
+        } else if self.unlocked > self.profile_saved {
+            let profile = serde_json::json!({"unlocked": self.unlocked, "ranks": self.best_ranks});
+            if let Err(e) = crate::save::write_profile(&profile.to_string()) {
+                self.message = format!("戰役進度儲存失敗　{e}");
+            }
+            self.profile_saved = self.unlocked;
+        }
+    }
+
+    fn evaluate_objectives(&mut self) {
+        if self.won.is_some() || self.drawn {
+            return;
+        }
+        let objective = &crate::campaign::scenarios()[self.scenario].objective;
+        let (sites, rounds) = match objective {
+            crate::campaign::Objective::Base => return,
+            crate::campaign::Objective::Hold { sites, rounds } => (sites, *rounds),
+            crate::campaign::Objective::Control { sites } => (sites, 1),
+        };
+        for side in 0..2 {
+            if !sites.is_empty()
+                && sites
+                    .iter()
+                    .all(|&p| self.owner.get(p) == Some(&Some(side)))
+            {
+                self.hold[side] = self.hold[side].saturating_add(1);
+            } else {
+                self.hold[side] = 0;
+            }
+            if self.hold[side] >= rounds {
+                self.won = Some(side);
+                self.message = format!("{}達成據點目標", if side == 0 { "蜀軍" } else { "魏軍" });
+                break;
             }
         }
     }
@@ -408,6 +478,7 @@ impl Game {
         let mut next = Self::for_scenario(scenario);
         next.unlocked = self.unlocked;
         next.profile_saved = self.profile_saved;
+        next.best_ranks = self.best_ranks.clone();
         next.difficulty = self.difficulty;
         if carry {
             for kind in 0..self.roster[0].len() {
@@ -432,7 +503,11 @@ impl Game {
     }
 
     pub fn next_scenario(&mut self) {
-        self.sync_campaign();
+        if self.won == Some(0) {
+            self.unlocked = self
+                .unlocked
+                .max((self.scenario + 1).min(crate::campaign::scenarios().len() - 1));
+        }
         if self.won == Some(0) && self.scenario + 1 < crate::campaign::scenarios().len() {
             self.start_scenario(self.scenario + 1, true);
         }
@@ -447,6 +522,8 @@ impl Game {
             version: 1,
             scenario: self.scenario,
             unlocked: self.unlocked,
+            hold: self.hold,
+            losses: self.losses,
             units: self.units.clone(),
             owner: self.owner.clone(),
             funds: self.funds,
@@ -504,6 +581,7 @@ impl Game {
             let mut replacement = Self::for_scenario(s.scenario);
             replacement.unlocked = self.unlocked.max(s.unlocked);
             replacement.profile_saved = self.profile_saved;
+            replacement.best_ranks = self.best_ranks.clone();
             replacement.restore_game(json)?;
             *self = replacement;
             return Ok(());
@@ -566,6 +644,11 @@ impl Game {
             u.route.clear();
         }
         self.unlocked = self.unlocked.max(s.unlocked).max(s.scenario);
+        self.hold = s.hold;
+        self.losses = s.losses;
+        self.briefing = false;
+        self.result_dismissed = false;
+        self.result_recorded = false;
         self.units = s.units;
         self.owner = s.owner;
         self.funds = s.funds;
@@ -1059,6 +1142,7 @@ impl Game {
 
     fn retire(&mut self, id: usize) {
         let unit = self.units.remove(id);
+        self.losses[unit.side] = self.losses[unit.side].saturating_add(1);
         if unit.kind != 3 && !self.data.units[unit.kind].infantry {
             self.roster[unit.side][unit.kind] = unit.progress;
             self.rest_until[unit.side][unit.kind] = self.round + self.data.supply.rest_turns;
@@ -1356,10 +1440,7 @@ impl Game {
         }
         if pos == self.data.bases[1 - side] {
             self.won = Some(side);
-            self.message = format!(
-                "{}獲勝！按 R 重新開始",
-                if side == 0 { "蜀軍" } else { "魏軍" }
-            );
+            self.message = format!("{}獲勝！", if side == 0 { "蜀軍" } else { "魏軍" });
         }
     }
 
@@ -1652,6 +1733,10 @@ impl Game {
                 self.order_at(1, site, kind);
             }
         }
+        self.evaluate_objectives();
+        if self.won.is_some() {
+            return;
+        }
         if self.round == 30 {
             let score = |side| {
                 let count = self
@@ -1691,6 +1776,75 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hold_objectives_require_consecutive_rounds_for_either_side() {
+        let mut game = Game::for_scenario(1);
+        game.owner[81] = Some(0);
+        game.owner[110] = Some(0);
+        game.evaluate_objectives();
+        assert_eq!(game.hold[0], 1);
+        assert_eq!(game.won, None);
+        game.owner[110] = Some(1);
+        game.evaluate_objectives();
+        assert_eq!(game.hold[0], 0);
+        game.owner[81] = Some(1);
+        game.evaluate_objectives();
+        game.evaluate_objectives();
+        assert_eq!(game.won, Some(1));
+    }
+
+    #[test]
+    fn campaign_grade_and_saved_objective_progress() {
+        let mut game = Game::for_scenario(2);
+        game.hold = [1, 0];
+        game.losses = [5, 2];
+        game.won = Some(0);
+        assert_eq!(game.grade(), 3);
+        game.round = 25;
+        assert_eq!(game.grade(), 2);
+        game.losses[0] = 20;
+        assert_eq!(game.grade(), 1);
+        game.won = Some(1);
+        assert_eq!(game.grade(), 0);
+        let json = serde_json::to_string(&game.snapshot()).unwrap();
+        let mut restored = Game::default();
+        restored.restore_game(&json).unwrap();
+        assert_eq!(restored.hold, [1, 0]);
+        assert_eq!(restored.losses, [20, 2]);
+    }
+
+    #[test]
+    fn control_objective_requires_all_sites_at_round_end() {
+        let mut game = Game::for_scenario(2);
+        for p in [201, 183] {
+            game.owner[p] = Some(0);
+        }
+        game.evaluate_objectives();
+        assert_eq!(game.won, None);
+        game.owner[254] = Some(0);
+        game.evaluate_objectives();
+        assert_eq!(game.won, Some(0));
+    }
+
+    #[test]
+    fn objective_sites_are_control_points() {
+        for (id, scenario) in crate::campaign::scenarios().iter().enumerate() {
+            let game = Game::for_scenario(id);
+            let sites = match &scenario.objective {
+                crate::campaign::Objective::Base => continue,
+                crate::campaign::Objective::Hold { sites, rounds } => {
+                    assert!(*rounds > 0);
+                    sites
+                }
+                crate::campaign::Objective::Control { sites } => sites,
+            };
+            assert!(!sites.is_empty());
+            assert!(sites
+                .iter()
+                .all(|p| game.data.cities.contains(p) || game.data.barracks.contains(p)));
+        }
+    }
 
     #[test]
     fn campaign_maps_have_valid_starts_and_distinct_terrain() {

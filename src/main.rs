@@ -159,6 +159,41 @@ fn input(
         }
         return;
     }
+    if game.briefing {
+        if keys.just_pressed(KeyCode::Enter)
+            || keys.just_pressed(KeyCode::Escape)
+            || pointer.is_some_and(|p| (180. ..780.).contains(&p.x) && (550. ..635.).contains(&p.y))
+        {
+            game.briefing = false;
+        }
+        return;
+    }
+    if (game.won.is_some() || game.drawn) && !game.result_dismissed {
+        if keys.just_pressed(KeyCode::Escape)
+            || pointer.is_some_and(|p| (660. ..820.).contains(&p.x) && (575. ..635.).contains(&p.y))
+        {
+            game.result_dismissed = true;
+        } else if keys.just_pressed(KeyCode::Enter)
+            || pointer.is_some_and(|p| (180. ..640.).contains(&p.x) && (575. ..635.).contains(&p.y))
+        {
+            game.result_dismissed = true;
+            if game.won == Some(0) && game.scenario + 1 < campaign::scenarios().len() {
+                game.next_scenario();
+            } else {
+                game.restart();
+            }
+        }
+        return;
+    }
+    if (keys.just_pressed(KeyCode::F3)
+        || pointer.is_some_and(|p| (248. ..310.).contains(&p.x) && (20. ..60.).contains(&p.y)))
+        && game.menu.is_none()
+        && game.pending.is_none()
+        && !game.is_walking()
+    {
+        game.briefing = true;
+        return;
+    }
     if let Some(menu) = game.menu {
         if keys.just_pressed(KeyCode::Escape)
             || pointer.is_some_and(|p| (660. ..820.).contains(&p.x) && (575. ..625.).contains(&p.y))
@@ -465,6 +500,80 @@ fn scale_text(windows: Query<&Window>, mut labels: Query<(&BaseFontSize, &mut Te
     }
 }
 
+fn draw_briefing(commands: &mut Commands, game: &Game) {
+    let scenario = &campaign::scenarios()[game.scenario];
+    panel(commands, 0., 0., 960., 720., "#142b29");
+    label(
+        commands,
+        format!("第 {} 關　{}", game.scenario + 1, scenario.name),
+        180.,
+        110.,
+        32.,
+    );
+    for (i, line) in scenario.story.iter().enumerate() {
+        label(commands, line.clone(), 180., 210. + i as f32 * 40., 21.);
+    }
+    label(commands, "勝利條件".into(), 180., 365., 22.);
+    label(commands, scenario.objective_text(), 180., 405., 19.);
+    label(
+        commands,
+        format!(
+            "評級 S：{} 回合內、退場不超過 {} 次",
+            scenario.rank.turns, scenario.rank.losses
+        ),
+        180.,
+        455.,
+        18.,
+    );
+    panel(commands, 180., 550., 600., 80., "#42654d");
+    label(commands, "[Enter] 開始／返回戰場".into(), 200., 572., 22.);
+}
+
+fn draw_result(commands: &mut Commands, game: &Game) {
+    let scenario = &campaign::scenarios()[game.scenario];
+    panel(commands, 0., 0., 960., 720., "#142b29");
+    let title = if game.won == Some(0) {
+        "戰役勝利"
+    } else if game.drawn {
+        "戰役平手"
+    } else {
+        "戰役失利"
+    };
+    label(
+        commands,
+        format!("{}　{}", scenario.name, title),
+        180.,
+        110.,
+        32.,
+    );
+    label(
+        commands,
+        campaign::grade_name(game.grade()).into(),
+        180.,
+        190.,
+        27.,
+    );
+    label(
+        commands,
+        format!("回合 {}　蜀軍退場 {} 次", game.round, game.losses[0]),
+        180.,
+        245.,
+        21.,
+    );
+    if game.won == Some(0) {
+        label(commands, scenario.epilogue.clone(), 180., 325., 21.);
+    }
+    let action = if game.won == Some(0) && game.scenario + 1 < campaign::scenarios().len() {
+        "[Enter] 下一關"
+    } else {
+        "[Enter] 重玩本關"
+    };
+    panel(commands, 180., 575., 460., 60., "#42654d");
+    label(commands, action.into(), 200., 590., 22.);
+    panel(commands, 660., 575., 160., 60., "#263d43");
+    label(commands, "[Esc] 返回".into(), 675., 590., 19.);
+}
+
 fn draw_menu(commands: &mut Commands, game: &Game) {
     let Some(menu) = game.menu else {
         return;
@@ -500,7 +609,15 @@ fn draw_menu(commands: &mut Commands, game: &Game) {
                 (
                     scenario.name.clone(),
                     if i <= game.unlocked {
-                        scenario.description.clone()
+                        format!(
+                            "{}　最佳 {}",
+                            scenario.description,
+                            if game.best_ranks[i] == 0 {
+                                "未完成"
+                            } else {
+                                campaign::grade_name(game.best_ranks[i])
+                            }
+                        )
                     } else {
                         "尚未解鎖".into()
                     },
@@ -546,13 +663,22 @@ fn draw(
         draw_arena(&mut commands, arena, &assets);
         return;
     }
+    if game.briefing {
+        draw_briefing(&mut commands, &game);
+        return;
+    }
+    if (game.won.is_some() || game.drawn) && !game.result_dismissed {
+        draw_result(&mut commands, &game);
+        return;
+    }
     if game.menu.is_some() {
         draw_menu(&mut commands, &game);
         return;
     }
     label(&mut commands, "三國爭鋒".into(), 72., 20., 26.);
     panel(&mut commands, 185., 20., 125., 40., "#263d43");
-    label(&mut commands, "[F2] 戰役".into(), 193., 28., 16.);
+    label(&mut commands, "[F2] 戰役".into(), 187., 30., 12.);
+    label(&mut commands, "[F3] 戰況".into(), 249., 30., 12.);
     for (x, title) in [(320., "[V] 存檔"), (400., "[O] 讀檔"), (480., "[P] 補兵")] {
         panel(&mut commands, x, 20., 76., 40., "#263d43");
         label(&mut commands, title.into(), x + 4., 28., 15.);
@@ -635,7 +761,12 @@ fn draw(
                 panel(&mut commands, x + 1., y + 1., 64., 14., color);
                 label(
                     &mut commands,
-                    format!("{owner}・{site}"),
+                    if matches!(&campaign::scenarios()[game.scenario].objective, campaign::Objective::Hold { sites, .. } | campaign::Objective::Control { sites } if sites.contains(&pos))
+                    {
+                        format!("目標・{owner}")
+                    } else {
+                        format!("{owner}・{site}")
+                    },
                     x + 4.,
                     y + 1.,
                     10.,
@@ -830,11 +961,18 @@ fn draw(
                 )
             })
             .unwrap_or_else(|| {
-                format!(
-                    "方向鍵移動地圖（{},{}）　點選部隊移動",
-                    game.camera.0 + 1,
-                    game.camera.1 + 1
-                )
+                let scenario = &campaign::scenarios()[game.scenario];
+                let progress = match &scenario.objective {
+                    campaign::Objective::Base => String::new(),
+                    campaign::Objective::Hold { rounds, .. } => {
+                        format!("　維持 {}/{} 回合", game.hold[0], rounds)
+                    }
+                    campaign::Objective::Control { sites } => {
+                        let count = sites.iter().filter(|&&p| game.owner[p] == Some(0)).count();
+                        format!("　控制 {}/{}", count, sites.len())
+                    }
+                };
+                format!("[F3] 戰況　{}{}", scenario.objective_text(), progress)
             })
     } else {
         game.message.clone()

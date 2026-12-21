@@ -70,6 +70,16 @@ impl Game {
             }
         } else {
             goals.push((self.data.bases[1 - unit.side], -profile.base));
+            let sites = match &crate::campaign::scenarios()[self.scenario].objective {
+                crate::campaign::Objective::Hold { sites, .. }
+                | crate::campaign::Objective::Control { sites } => sites.as_slice(),
+                _ => &[],
+            };
+            for &pos in sites {
+                if self.owner[pos] != Some(unit.side) {
+                    goals.push((pos, -profile.barracks - 3.));
+                }
+            }
             for &pos in &self.data.cities {
                 if self.owner[pos] != Some(unit.side) {
                     goals.push((pos, -profile.city));
