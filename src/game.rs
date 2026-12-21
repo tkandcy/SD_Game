@@ -49,6 +49,15 @@ pub struct Map {
     pub commanders: Vec<Commander>,
     pub attributes: Vec<Vec<Attributes>>,
     growth: Growth,
+    pub tactics: Vec<Tactic>,
+}
+
+#[derive(Deserialize)]
+pub struct Tactic {
+    pub name: String,
+    pub mp: u32,
+    pub range: usize,
+    pub effect: String,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -95,6 +104,11 @@ pub struct Unit {
     pub soldiers: u32,
     pub mp: u32,
     pub guard_penalty: u32,
+    pub stunned_until: u32,
+    pub buff_until: u32,
+    pub attack_buff: bool,
+    pub move_buff: bool,
+    pub defense_buff: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -128,6 +142,9 @@ pub struct Game {
     pub camera: (usize, usize),
     pub pending: Option<(usize, usize)>,
     roster: [[Progress; 5]; 2],
+    pub tactics_actor: Option<usize>,
+    pub tactic_choice: Option<usize>,
+    rng: u32,
 }
 
 impl Default for Game {
@@ -188,6 +205,9 @@ impl Default for Game {
             camera: (0, 4),
             pending: None,
             roster: [[Progress::default(); 5]; 2],
+            tactics_actor: None,
+            tactic_choice: None,
+            rng: 1234567,
         };
         for side in 0..2 {
             let base = game.data.bases[side];
@@ -354,6 +374,11 @@ impl Game {
             soldiers: stats.capacity,
             mp: stats.mp,
             guard_penalty: 0,
+            stunned_until: 0,
+            buff_until: 0,
+            attack_buff: false,
+            move_buff: false,
+            defense_buff: false,
             moved,
             visual_pos: Vec2::new(
                 (pos % self.data.width) as f32,
@@ -404,7 +429,9 @@ impl Game {
                 } else {
                     1
                 };
-                if cost + step <= self.data.units[unit.kind].movement {
+                if cost + step
+                    <= self.data.units[unit.kind].movement + if unit.move_buff { 2 } else { 0 }
+                {
                     pending.push(Reverse((cost + step, next)));
                 }
             }
@@ -415,6 +442,17 @@ impl Game {
 
     pub fn click(&mut self, pos: usize) {
         if pos >= self.owner.len() {
+            return;
+        }
+        if let (Some(actor), Some(choice)) = (self.tactics_actor, self.tactic_choice) {
+            if let Some(target) = self.units.iter().position(|u| u.pos == pos) {
+                self.cast_tactic(actor, target, choice);
+            } else {
+                self.message = "請選擇有部隊的地格".into();
+            }
+            return;
+        }
+        if self.tactics_actor.is_some() {
             return;
         }
         self.inspected = Some(pos);
@@ -480,7 +518,99 @@ impl Game {
 
     pub fn cancel_action(&mut self) {
         self.pending = None;
+        self.tactics_actor = None;
+        self.tactic_choice = None;
         self.message = "蜀軍行動".into();
+    }
+
+    pub fn open_tactics(&mut self) {
+        if let Some(id) = self.selected {
+            if !self.units[id].moved && self.units[id].kind != 3 {
+                self.tactics_actor = Some(id);
+                self.tactic_choice = None;
+            }
+        }
+    }
+
+    pub fn choose_tactic(&mut self, choice: usize) {
+        if self.tactics_actor.is_some() && choice < self.data.tactics.len() {
+            self.tactic_choice = Some(choice);
+        }
+    }
+
+    fn distance(&self, a: usize, b: usize) -> usize {
+        let w = self.data.width;
+        (a % w).abs_diff(b % w) + (a / w).abs_diff(b / w)
+    }
+
+    pub fn cast_tactic(&mut self, actor: usize, target: usize, choice: usize) -> bool {
+        let (Some(a), Some(b), Some(t)) = (
+            self.units.get(actor),
+            self.units.get(target),
+            self.data.tactics.get(choice),
+        ) else {
+            return false;
+        };
+        let friendly = matches!(t.effect.as_str(), "heal" | "defense" | "attack" | "move");
+        if a.moved
+            || a.kind == 3
+            || a.mp < t.mp
+            || self.distance(a.pos, b.pos) > t.range
+            || (a.side == b.side) != friendly
+            || (t.effect == "water" && !self.data.water.contains(&b.pos))
+        {
+            self.message = "目標、距離或謀略值不符合條件".into();
+            return false;
+        }
+        let x = self.attributes(a.side, a.kind, a.progress.level);
+        let y = self.attributes(b.side, b.kind, b.progress.level);
+        let effect = t.effect.clone();
+        let name = t.name.clone();
+        let cost = t.mp;
+        let chance =
+            (70 + ((x.intelligence as i32 - y.intelligence as i32) * 8 / 10)).clamp(15, 95);
+        self.rng = self.rng.wrapping_mul(1664525).wrapping_add(1013904223);
+        let success = friendly || (self.rng % 100) < chance as u32;
+        self.units[actor].mp -= cost;
+        self.units[actor].moved = true;
+        if success {
+            match effect.as_str() {
+                "fire" | "water" | "thunder" => {
+                    let percent = match effect.as_str() {
+                        "fire" => 20,
+                        "water" => 30,
+                        _ => 35,
+                    };
+                    let loss = (self.units[target].soldiers * percent / 100).max(1);
+                    self.units[target].soldiers = self.units[target].soldiers.saturating_sub(loss);
+                }
+                "confuse" => {
+                    self.units[target].stunned_until =
+                        self.round + u32::from(self.units[target].side == 0)
+                }
+                "heal" => {
+                    self.units[target].hp = (self.units[target].hp + y.hp * 30 / 100).min(y.hp)
+                }
+                "defense" | "attack" | "move" => {
+                    let u = &mut self.units[target];
+                    u.buff_until = self.round + 2;
+                    u.defense_buff = effect == "defense";
+                    u.attack_buff = effect == "attack";
+                    u.move_buff = effect == "move";
+                }
+                _ => {}
+            }
+            self.award(actor, 15);
+        }
+        self.message = format!("{name}　{}", if success { "成功" } else { "失敗" });
+        if success && self.units[target].soldiers == 0 {
+            self.award(actor, 50);
+            self.units.remove(target);
+        }
+        self.tactics_actor = None;
+        self.tactic_choice = None;
+        self.selected = None;
+        true
     }
 
     pub fn duel_action(&mut self) {
@@ -517,13 +647,16 @@ impl Game {
         let defender = &self.units[b];
         let x = self.attributes(attacker.side, attacker.kind, attacker.progress.level);
         let y = self.attributes(defender.side, defender.kind, defender.progress.level);
-        let attack = x.attack as f64 * x.martial as f64 / 100.;
+        let attack =
+            x.attack as f64 * x.martial as f64 / 100. * if attacker.attack_buff { 1.3 } else { 1. };
         let terrain = if self.data.forest.contains(&defender.pos) {
             0.75
         } else {
             1.
         };
-        let defense = y.defense as f64 * if defender.guard_penalty > 0 { 0.85 } else { 1. };
+        let defense = y.defense as f64
+            * if defender.guard_penalty > 0 { 0.85 } else { 1. }
+            * if defender.defense_buff { 1.3 } else { 1. };
         let counter = if retaliation { 0.65 } else { 1. };
         ((attacker.soldiers as f64 * attack / (attack + defense).max(1.) * 0.4 * terrain * counter)
             .round() as u32)
@@ -845,9 +978,20 @@ impl Game {
         let (funds, food) = self.income(side);
         self.funds[side] += funds;
         self.food[side] += food;
-        for unit in &mut self.units {
+        let max_mp: Vec<u32> = self
+            .units
+            .iter()
+            .map(|u| self.attributes(u.side, u.kind, u.progress.level).mp)
+            .collect();
+        for (index, unit) in self.units.iter_mut().enumerate() {
             if unit.side == side {
-                unit.moved = false;
+                unit.moved = unit.stunned_until != 0 && self.round <= unit.stunned_until;
+                unit.mp = (unit.mp + 5).min(max_mp[index]);
+                if self.round >= unit.buff_until {
+                    unit.attack_buff = false;
+                    unit.defense_buff = false;
+                    unit.move_buff = false;
+                }
                 unit.guard_penalty = unit.guard_penalty.saturating_sub(1);
             }
         }
@@ -885,6 +1029,29 @@ impl Game {
             .iter()
             .position(|unit| unit.side == 1 && !unit.moved)
         {
+            let tactic_target = self
+                .units
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.side == 0)
+                .filter(|(_, u)| {
+                    self.distance(self.units[id].pos, u.pos) <= self.data.tactics[0].range
+                })
+                .min_by_key(|(_, u)| u.soldiers)
+                .map(|(i, _)| i);
+            if let Some(target) = tactic_target {
+                let choice = if self.difficulty >= 2
+                    && self.units[id].mp >= self.data.tactics[2].mp
+                    && self.units[target].soldiers > 700
+                {
+                    2
+                } else {
+                    0
+                };
+                if self.cast_tactic(id, target, choice) {
+                    continue;
+                }
+            }
             let costs = self.reachable(id);
             let base = self.data.bases[0];
             let commander = &self.data.commanders[self.difficulty];
@@ -991,6 +1158,46 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tactics_spend_mp_and_action_and_apply_friendly_buff() {
+        let mut game = Game::default();
+        let mp = game.units[1].mp;
+        assert!(game.cast_tactic(1, 1, 5));
+        assert_eq!(game.units[1].mp, mp - 20);
+        assert!(game.units[1].defense_buff && game.units[1].moved);
+        assert!(!game.cast_tactic(1, 1, 5));
+        game.begin(0);
+        assert_eq!(game.units[1].mp, mp - 15);
+    }
+
+    #[test]
+    fn tactics_reject_invalid_targets_without_cost() {
+        let mut game = Game::default();
+        let mp = game.units[1].mp;
+        assert!(!game.cast_tactic(1, 1, 0));
+        assert!(!game.cast_tactic(1, 3, 0));
+        assert_eq!(game.units[1].mp, mp);
+        assert!(!game.units[1].moved);
+    }
+
+    #[test]
+    fn hostile_tactic_consumes_action_and_can_damage_troops() {
+        let mut game = Game::default();
+        game.units[3].pos = game.units[1].pos + 1;
+        let soldiers = game.units[3].soldiers;
+        let mut hit = false;
+        for seed in 0..100 {
+            game.rng = seed;
+            game.units[1].moved = false;
+            game.units[1].mp = 65;
+            game.units[3].soldiers = soldiers;
+            let before = game.units[3].soldiers;
+            assert!(game.cast_tactic(1, 3, 0));
+            hit |= game.units[3].soldiers < before;
+        }
+        assert!(hit);
+    }
 
     #[test]
     fn progression_keeps_fixed_attributes_and_caps_at_99() {

@@ -160,6 +160,45 @@ fn input(
         }
         return;
     }
+    if game.tactics_actor.is_some() {
+        if keys.just_pressed(KeyCode::Escape)
+            || pointer.is_some_and(|p| (520. ..690.).contains(&p.x) && (670. ..700.).contains(&p.y))
+        {
+            game.cancel_action();
+            return;
+        }
+        for (i, key) in [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+            KeyCode::Digit7,
+            KeyCode::Digit8,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if keys.just_pressed(key) {
+                game.choose_tactic(i);
+                return;
+            }
+        }
+        if let Some(p) = pointer {
+            if (72. ..888.).contains(&p.x) && (600. ..656.).contains(&p.y) {
+                let col = ((p.x - 72.) / 204.) as usize;
+                let row = ((p.y - 600.) / 28.) as usize;
+                game.choose_tactic(row * 4 + col);
+                return;
+            }
+        }
+    } else if keys.just_pressed(KeyCode::KeyM)
+        || pointer.is_some_and(|p| (520. ..690.).contains(&p.x) && (670. ..700.).contains(&p.y))
+    {
+        game.open_tactics();
+        return;
+    }
     if let Some(p) = pointer {
         if (670. ..700.).contains(&p.y) && (700. ..888.).contains(&p.x) {
             match ((p.x - 700.) / 47.) as usize {
@@ -522,6 +561,36 @@ fn draw(
             panel(&mut commands, x, 600., 250., 56., "#263d43");
             label(&mut commands, title.into(), x + 8., 614., 18.);
         }
+    } else if game.tactics_actor.is_some() {
+        for (i, tactic) in game.data.tactics.iter().enumerate() {
+            let x = 72. + (i % 4) as f32 * 204.;
+            let y = 600. + (i / 4) as f32 * 28.;
+            panel(
+                &mut commands,
+                x,
+                y,
+                198.,
+                26.,
+                if game.tactic_choice == Some(i) {
+                    "#42654d"
+                } else {
+                    "#263d43"
+                },
+            );
+            label(
+                &mut commands,
+                format!(
+                    "[{}] {} MP{} 距離{}",
+                    i + 1,
+                    tactic.name,
+                    tactic.mp,
+                    tactic.range
+                ),
+                x + 4.,
+                y + 2.,
+                14.,
+            );
+        }
     } else {
         for (slot, kind) in game.recruitable_kinds().into_iter().enumerate() {
             let unit = &game.data.units[kind];
@@ -566,7 +635,20 @@ fn draw(
         panel(&mut commands, x, 670., 44., 29., "#263d43");
         label(&mut commands, title.into(), x + 12., 670., 18.);
     }
-    let message = if let Some((a, b)) = game.pending {
+    if game.tactics_actor.is_none() {
+        panel(&mut commands, 520., 670., 165., 29., "#263d43");
+        label(&mut commands, "[M] 計謀".into(), 530., 670., 16.);
+    } else {
+        panel(&mut commands, 520., 670., 165., 29., "#263d43");
+        label(&mut commands, "[Esc] 取消".into(), 530., 670., 16.);
+    }
+    let message = if game.tactics_actor.is_some() {
+        if game.tactic_choice.is_some() {
+            "點選目標部隊　[Esc] 取消".into()
+        } else {
+            "選擇計謀　[Esc] 取消".into()
+        }
+    } else if let Some((a, b)) = game.pending {
         format!(
             "[A] 攻擊（預計敵損 {}）　[D] 單挑　[Esc] 取消",
             game.damage(a, b, false)

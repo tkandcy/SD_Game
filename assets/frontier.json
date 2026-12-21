@@ -307,5 +307,55 @@
     "attack": 0.025,
     "defense": 0.025,
     "capacity": 0.05
-  }
+  },
+  "tactics": [
+    {
+      "name": "火計",
+      "mp": 15,
+      "range": 3,
+      "effect": "fire"
+    },
+    {
+      "name": "水計",
+      "mp": 20,
+      "range": 3,
+      "effect": "water"
+    },
+    {
+      "name": "混亂",
+      "mp": 25,
+      "range": 3,
+      "effect": "confuse"
+    },
+    {
+      "name": "落雷",
+      "mp": 40,
+      "range": 4,
+      "effect": "thunder"
+    },
+    {
+      "name": "治療",
+      "mp": 15,
+      "range": 2,
+      "effect": "heal"
+    },
+    {
+      "name": "鐵壁",
+      "mp": 20,
+      "range": 2,
+      "effect": "defense"
+    },
+    {
+      "name": "鼓舞",
+      "mp": 20,
+      "range": 2,
+      "effect": "attack"
+    },
+    {
+      "name": "神行",
+      "mp": 15,
+      "range": 2,
+      "effect": "move"
+    }
+  ]
 }
