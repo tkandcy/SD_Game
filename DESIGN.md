@@ -111,3 +111,7 @@
 - 建置期間磁碟空間不足，清理 Rust 快取後重建。網頁輸出已隨快取清理，需重新建置或使用 Pages 部署。
 - 跨關卡保存需待存檔系統及關卡實作。計謀施放與補兵留待第 4D／4E 階段。
 - 尚未進行人工完整對局驗收。
+
+### Pages 建置修正
+
+- 首次部署因 wasm-opt 未啟用 bulk memory 驗證而失敗。已停用 Trunk 額外的 wasm-opt，Rust release 最佳化維持啟用。重新部署結果待 GitHub Actions 驗證。
