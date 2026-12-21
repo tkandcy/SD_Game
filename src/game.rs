@@ -7,7 +7,9 @@ mod strategy;
 
 #[path = "skirmish.rs"]
 mod skirmish;
-pub use skirmish::{Skirmish, SkirmishAction};
+#[cfg(test)]
+use skirmish::SkirmishAction;
+pub use skirmish::{BattleMenu, Skirmish};
 
 #[derive(Deserialize)]
 pub struct Model {
@@ -177,6 +179,7 @@ pub struct Game {
     pub mode: Mode,
     pub arena: Option<Arena>,
     pub skirmish: Option<Skirmish>,
+    pub battle_items: [u32; 2],
     encounter: Option<(usize, usize)>,
     rules: Rules,
     pub camera: (usize, usize),
@@ -243,6 +246,10 @@ pub enum Menu {
     Load,
 }
 
+fn starting_battle_items() -> [u32; 2] {
+    [2, 2]
+}
+
 #[derive(Serialize, Deserialize)]
 struct SaveData {
     #[serde(default)]
@@ -265,6 +272,8 @@ struct SaveData {
     run_records: Vec<Option<crate::campaign::StageRecord>>,
     #[serde(default)]
     entry_roster: Vec<Progress>,
+    #[serde(default = "starting_battle_items")]
+    battle_items: [u32; 2],
     version: u32,
     units: Vec<Unit>,
     owner: Vec<Option<usize>>,
@@ -345,6 +354,7 @@ impl Game {
             mode: Mode::Overhead,
             arena: None,
             skirmish: None,
+            battle_items: starting_battle_items(),
             encounter: None,
             rules: Rules::load(),
             camera: (0, 4),
@@ -835,6 +845,7 @@ impl Game {
             decision_queue: self.decision_queue.clone(),
             run_records: self.run_records.clone(),
             entry_roster: self.entry_roster.clone(),
+            battle_items: self.battle_items,
             units: self.units.clone(),
             owner: self.owner.clone(),
             funds: self.funds,
@@ -1048,6 +1059,7 @@ impl Game {
         self.command_index = 0;
         self.cursor = self.data.bases[0] + 1;
         self.skirmish = None;
+        self.battle_items = s.battle_items;
         self.pending = None;
         self.tactics_actor = None;
         self.tactic_choice = None;

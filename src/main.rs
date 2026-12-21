@@ -276,41 +276,67 @@ fn input(
         audio.muted = !audio.muted;
         return;
     }
-    if let Some(skirmish) = &game.skirmish {
-        if skirmish.finished {
+    if let Some(s) = &game.skirmish {
+        if s.finished {
             if keys.just_pressed(KeyCode::Enter)
                 || keys.just_pressed(KeyCode::Space)
                 || pointer
-                    .is_some_and(|p| (180. ..780.).contains(&p.x) && (600. ..665.).contains(&p.y))
+                    .is_some_and(|p| (350. ..890.).contains(&p.x) && (490. ..670.).contains(&p.y))
             {
                 game.close_skirmish();
             }
-        } else {
-            for (i, key) in [
-                KeyCode::Digit1,
-                KeyCode::Digit2,
-                KeyCode::Digit3,
-                KeyCode::Digit4,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if keys.just_pressed(key) {
-                    game.skirmish_act(SkirmishAction::ALL[i]);
-                    return;
-                }
-            }
-            if keys.just_pressed(KeyCode::Enter) {
-                game.skirmish_act(SkirmishAction::Attack);
+            return;
+        }
+        if keys.just_pressed(KeyCode::Escape) {
+            game.battle_back();
+            return;
+        }
+        for (i, key) in [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if keys.just_pressed(key) {
+                game.battle_pick(i);
                 return;
             }
-            if let Some(p) = pointer {
-                if (72. ..888.).contains(&p.x) && (600. ..656.).contains(&p.y) {
-                    let i = ((p.x - 72.) / 204.) as usize;
-                    if i < 4 {
-                        game.skirmish_act(SkirmishAction::ALL[i]);
-                    }
+        }
+        if keys.just_pressed(KeyCode::Enter) {
+            let index = match s.menu {
+                BattleMenu::Target(action) => {
+                    game.battle_targets(action).first().copied().unwrap_or(0)
                 }
+                _ => 0,
+            };
+            game.battle_pick(index);
+            return;
+        }
+        if let Some(p) = pointer {
+            if (70. ..890.).contains(&p.x) && (70. ..465.).contains(&p.y) {
+                let slot = ((p.y - 70.) / 79.) as usize;
+                match s.menu {
+                    BattleMenu::Target(action) if (p.x < 480.) == action.friendly() => {
+                        game.battle_pick(slot)
+                    }
+                    BattleMenu::General if p.x < 480. => game.battle_pick(slot),
+                    BattleMenu::Main if p.x < 480. => {
+                        game.battle_pick(3);
+                        game.battle_pick(slot);
+                    }
+                    _ => {}
+                }
+            } else if (350. ..890.).contains(&p.x) && (490. ..661.).contains(&p.y) {
+                let col = ((p.x - 350.) / 270.) as usize;
+                let row = ((p.y - 490.) / 52.) as usize;
+                game.battle_pick(row * 2 + col);
+            } else if (72. ..310.).contains(&p.x) && (665. ..710.).contains(&p.y) {
+                game.battle_back();
             }
         }
         return;
@@ -738,100 +764,171 @@ fn scale_text(windows: Query<&Window>, mut labels: Query<(&BaseFontSize, &mut Te
     }
 }
 
+fn battle_portrait(commands: &mut Commands, assets: &AssetServer, path: &str) {
+    let mut image = ImageNode::new(assets.load(path.to_string()));
+    image.rect = Some(Rect::new(96., 0., 416., 320.));
+    commands.spawn((
+        Board,
+        GlobalZIndex(5),
+        image,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Vw(75. / 9.6),
+            top: Val::Vh(493. / 7.2),
+            width: Val::Vw(225. / 9.6),
+            height: Val::Vh(165. / 7.2),
+            ..default()
+        },
+    ));
+}
+
 fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
     let Some(s) = &game.skirmish else {
         return;
     };
-    panel(commands, 0., 0., 960., 720., "#142b29");
-    label(commands, "普通交戰".into(), 72., 20., 28.);
+    panel(commands, 0., 0., 960., 720., "#08090b");
     label(
         commands,
-        format!("第 {}／{} 回合", s.round, s.limit),
-        420.,
-        26.,
-        24.,
+        format!("普通交戰　第 {}／{} 回合", s.round, s.limit),
+        72.,
+        18.,
+        22.,
     );
-    panel(commands, 72., 100., 816., 300., "#263d43");
+    label(commands, "蜀軍".into(), 395., 22., 18.);
+    label(commands, "魏軍".into(), 705., 22., 18.);
     for side in 0..2 {
-        let u = &game.units[s.units[side]];
-        let stats = game.attributes(side, u.kind, u.progress.level);
-        let x = if side == 0 { 120. } else { 570. };
-        let title = if side == 0 { "蜀軍" } else { "魏軍" };
-        label(
-            commands,
-            format!(
-                "{title}　{} LV{}",
-                game.character_name(side, u.kind),
-                u.progress.level
-            ),
-            x,
-            112.,
-            21.,
-        );
-        character(
-            commands,
-            assets,
-            &game.data.animations[side][u.kind],
-            if s.finished { 0 } else { 3 },
-            side == 1,
-            x + 24.,
-            145.,
-            205.,
-            Color::WHITE,
-        );
-        label(
-            commands,
-            format!(
-                "兵力 {}　體力 {}/{}　MP {}",
-                u.soldiers, u.hp, stats.hp, u.mp
-            ),
-            x,
-            370.,
-            16.,
-        );
-    }
-    label(commands, "對戰紀錄".into(), 72., 414., 19.);
-    let start = s.log.len().saturating_sub(5);
-    for (i, line) in s.log.iter().skip(start).enumerate() {
-        label(commands, line.clone(), 82., 445. + i as f32 * 27., 16.);
-    }
-    if s.finished {
-        let result = match s.winner {
-            Some(0) => "蜀軍勝",
-            Some(_) => "魏軍勝",
-            None => "交戰結束，雙方撤回",
-        };
-        panel(commands, 180., 600., 600., 56., "#42654d");
-        label(
-            commands,
-            format!("{result}　[Enter] 返回地圖"),
-            200.,
-            615.,
-            20.,
-        );
-    } else {
-        for (i, action) in SkirmishAction::ALL.into_iter().enumerate() {
-            let x = 72. + i as f32 * 204.;
-            panel(
+        for (slot, &id) in s.teams[side].iter().enumerate() {
+            let u = &game.units[id];
+            let stats = game.attributes(side, u.kind, u.progress.level);
+            let y = 70. + slot as f32 * 79.;
+            let alive = u.hp > 0 && u.soldiers > 0;
+            let active = side == 0 && slot == s.active && !s.finished;
+            let x = if side == 0 { 72. } else { 515. };
+            if active {
+                panel(commands, x, y, 373., 73., "#263d43");
+            }
+            let name_x = if side == 0 { 80. } else { 700. };
+            label(
                 commands,
-                x,
-                600.,
-                198.,
-                56.,
-                if game.skirmish_can_use(action) {
-                    "#42654d"
-                } else {
-                    "#263d43"
-                },
+                format!(
+                    "{}[{}] {}",
+                    if side == 0 && game.battle_ordered(slot) {
+                        "✓"
+                    } else {
+                        ""
+                    },
+                    slot + 1,
+                    game.character_name(side, u.kind)
+                ),
+                name_x,
+                y + 2.,
+                19.,
             );
             label(
                 commands,
-                format!("[{}] {}　MP {}", i + 1, action.name(), action.cost()),
-                x + 8.,
-                615.,
-                18.,
+                if alive {
+                    format!("{}", u.soldiers)
+                } else {
+                    "敗退".into()
+                },
+                name_x,
+                y + 32.,
+                16.,
             );
+            let sprite_x = if side == 0 { 202. } else { 530. };
+            character(
+                commands,
+                assets,
+                &game.data.animations[side][u.kind],
+                0,
+                side == 1,
+                sprite_x,
+                y + 1.,
+                70.,
+                if alive {
+                    Color::WHITE
+                } else {
+                    Color::srgb(0.35, 0.35, 0.35)
+                },
+            );
+            let bar_x = if side == 0 { 275. } else { 700. };
+            panel(commands, bar_x, y + 43., 180., 13., "#344345");
+            let ratio = (u.soldiers as f32 / stats.capacity.max(1) as f32).clamp(0., 1.);
+            if ratio > 0. {
+                panel(commands, bar_x, y + 43., 180. * ratio, 13., "#56c83f");
+            }
+            for tick in 1..18 {
+                panel(
+                    commands,
+                    bar_x + tick as f32 * 10.,
+                    y + 45.,
+                    2.,
+                    9.,
+                    "#d5e8c6",
+                );
+            }
         }
+    }
+    panel(commands, 70., 488., 235., 173., "#e3dfd1");
+    let active = &game.units[s.teams[0][s.active]];
+    battle_portrait(commands, assets, &game.data.animations[0][active.kind]);
+    label(
+        commands,
+        format!(
+            "{}　體力 {}　MP {}",
+            game.character_name(0, active.kind),
+            active.hp,
+            active.mp
+        ),
+        72.,
+        665.,
+        14.,
+    );
+    panel(commands, 348., 488., 544., 174., "#e0e0d9");
+    panel(commands, 351., 491., 538., 168., "#101316");
+    let options: Vec<String> = if s.finished {
+        vec![
+            if s.retreated {
+                "已撤退".into()
+            } else {
+                match s.winner {
+                    Some(0) => "蜀軍勝利".into(),
+                    Some(_) => "魏軍勝利".into(),
+                    None => "三回合結束".into(),
+                }
+            },
+            "Enter 返回地圖".into(),
+        ]
+    } else {
+        match s.menu {
+            BattleMenu::Main => ["攻擊", "全軍攻擊", "策略", "武將", "道具", "撤退"]
+                .map(String::from)
+                .to_vec(),
+            BattleMenu::Strategy => ["火計", "治療", "防禦"].map(String::from).to_vec(),
+            BattleMenu::General => s.teams[0]
+                .iter()
+                .map(|&id| game.character_name(0, game.units[id].kind).to_string())
+                .collect(),
+            BattleMenu::Item => vec![format!("傷藥 ×{}", game.battle_items[0])],
+            BattleMenu::Target(action) => {
+                let side = if action.friendly() { 0 } else { 1 };
+                s.teams[side]
+                    .iter()
+                    .map(|&id| game.character_name(side, game.units[id].kind).to_string())
+                    .collect()
+            }
+        }
+    };
+    for (i, text) in options.into_iter().enumerate() {
+        let x = 365. + (i % 2) as f32 * 265.;
+        let y = 498. + (i / 2) as f32 * 52.;
+        label(commands, format!("[{}] {}", i + 1, text), x, y + 9., 20.);
+    }
+    if !s.finished && s.menu != BattleMenu::Main {
+        label(commands, "[Esc] 返回".into(), 365., 665., 14.);
+    }
+    if let Some(line) = s.log.last() {
+        label(commands, line.clone(), 350., 688., 14.);
     }
 }
 
