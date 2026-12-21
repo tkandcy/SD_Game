@@ -2,6 +2,8 @@ use crate::battle::{Arena, Controls, Mode, Rules, Scene};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, collections::BinaryHeap};
+#[path = "strategy.rs"]
+mod strategy;
 
 #[derive(Deserialize)]
 pub struct Model {
@@ -13,14 +15,11 @@ pub struct Model {
     pub infantry: bool,
     turns: u32,
     pub movement: u16,
-    power: u32,
 }
 
 #[derive(Deserialize)]
 pub struct Commander {
     pub name: String,
-    attack_bonus: i32,
-    avoid_losing: bool,
     max_model: usize,
 }
 
@@ -51,6 +50,17 @@ pub struct Map {
     growth: Growth,
     pub tactics: Vec<Tactic>,
     supply: SupplyRules,
+    strategy: Vec<StrategyProfile>,
+}
+
+#[derive(Deserialize)]
+struct StrategyProfile {
+    risk: f32,
+    retreat: f32,
+    city: f32,
+    barracks: f32,
+    enemy: f32,
+    base: f32,
 }
 
 #[derive(Deserialize)]
@@ -219,6 +229,7 @@ impl Default for Game {
             .iter()
             .all(|paths| paths.len() == data.units.len()));
         assert_eq!(data.commanders.len(), 4);
+        assert_eq!(data.strategy.len(), data.commanders.len());
         assert!(data
             .commanders
             .iter()
@@ -1292,6 +1303,10 @@ impl Game {
             if u.soldiers < capacity * 7 / 10 && self.replenish_unit(id) {
                 continue;
             }
+            let stats = self.attributes(1, self.units[id].kind, self.units[id].progress.level);
+            let strength = (self.units[id].soldiers as f32 / stats.capacity as f32)
+                .min(self.units[id].hp as f32 / stats.hp as f32);
+            let retreating = strength < self.data.strategy[self.difficulty].retreat;
             let tactic_target = self
                 .units
                 .iter()
@@ -1302,7 +1317,7 @@ impl Game {
                 })
                 .min_by_key(|(_, u)| u.soldiers)
                 .map(|(i, _)| i);
-            if let Some(target) = tactic_target {
+            if let Some(target) = tactic_target.filter(|_| !retreating) {
                 let choice = if self.difficulty >= 2
                     && self.units[id].mp >= self.data.tactics[2].mp
                     && self.units[target].soldiers > 700
@@ -1315,39 +1330,7 @@ impl Game {
                     continue;
                 }
             }
-            let costs = self.reachable(id);
-            let base = self.data.bases[0];
-            let commander = &self.data.commanders[self.difficulty];
-            let target = (0..costs.len())
-                .filter(|&pos| costs[pos] != u16::MAX)
-                .min_by_key(|&pos| {
-                    let distance = (pos % self.data.width).abs_diff(base % self.data.width)
-                        + (pos / self.data.width).abs_diff(base / self.data.width);
-                    let mut score = distance as i32;
-                    if let Some(enemy) = self.units.iter().find(|unit| unit.pos == pos) {
-                        let attacker = &self.units[id];
-                        let turns_to_win = enemy.hp.div_ceil(self.data.units[attacker.kind].power);
-                        let incoming = turns_to_win * self.data.units[enemy.kind].power;
-                        score += if commander.avoid_losing && incoming >= attacker.hp {
-                            48
-                        } else {
-                            -commander.attack_bonus
-                        };
-                    }
-                    if self.data.cities.contains(&pos) && self.owner[pos] != Some(1) {
-                        score -= 8;
-                    }
-                    if self.data.barracks.contains(&pos) && self.owner[pos] != Some(1) {
-                        score -= 10;
-                    }
-                    if self.data.forest.contains(&pos) {
-                        score -= 1;
-                    }
-                    if pos == base {
-                        score -= 32;
-                    }
-                    (score, costs[pos])
-                });
+            let target = self.strategy_destination(id);
             if let Some(pos) = target {
                 if let Some(enemy) = self.units.iter().position(|u| u.pos == pos && u.side == 0) {
                     self.normal_attack(id, enemy);
@@ -1374,6 +1357,12 @@ impl Game {
                 .into_iter()
                 .filter(|&kind| kind <= max_model || self.data.units[kind].infantry)
                 .filter(|&kind| {
+                    kind == 4
+                        || (self.rest_until[1][kind] == 0
+                            && !self.units.iter().any(|u| u.side == 1 && u.kind == kind)
+                            && !self.queue.iter().any(|o| o.side == 1 && o.kind == kind))
+                })
+                .filter(|&kind| {
                     self.data.units[kind].cost.unwrap_or(u32::MAX) <= self.funds[1]
                         && self.data.units[kind].food_cost <= self.food[1]
                 })
@@ -1390,13 +1379,13 @@ impl Game {
                     .iter()
                     .filter(|&&pos| self.owner[pos] == Some(side))
                     .count();
-                let hp: u32 = self
+                let soldiers: u32 = self
                     .units
                     .iter()
                     .filter(|unit| unit.side == side)
-                    .map(|unit| unit.hp)
+                    .map(|unit| unit.soldiers)
                     .sum();
-                (count, hp)
+                (count, soldiers)
             };
             self.won = match score(0).cmp(&score(1)) {
                 std::cmp::Ordering::Greater => Some(0),
@@ -1405,8 +1394,8 @@ impl Game {
             };
             self.drawn = self.won.is_none();
             self.message = match self.won {
-                Some(0) => "蜀軍據點與體力評分獲勝",
-                Some(_) => "魏軍據點與體力評分獲勝",
+                Some(0) => "蜀軍城池與兵力評分獲勝",
+                Some(_) => "魏軍城池與兵力評分獲勝",
                 None => "雙方平手",
             }
             .into();
@@ -1676,7 +1665,13 @@ mod tests {
         game.units[2].moved = true;
         game.advance(3, game.units[1].pos);
         game.finish_battle([23, 0]);
-        assert_eq!(game.funds[1], 300);
+        let spent: u32 = game
+            .queue
+            .iter()
+            .filter(|o| o.side == 1)
+            .map(|o| game.data.units[o.kind].cost.unwrap_or(0))
+            .sum();
+        assert_eq!(game.funds[1] + spent, 300);
         assert_eq!(game.rest_until[1][0], 4);
         assert_eq!(game.round, 2);
         assert_eq!(game.units[1].hp, 23);

@@ -371,5 +371,39 @@
     "base_heal": 20,
     "base_mp": 20,
     "city_mp": 10
-  }
+  },
+  "strategy": [
+    {
+      "risk": 0.1,
+      "retreat": 0.15,
+      "city": 2,
+      "barracks": 3,
+      "enemy": 2,
+      "base": 8
+    },
+    {
+      "risk": 0.5,
+      "retreat": 0.3,
+      "city": 3,
+      "barracks": 4,
+      "enemy": 3,
+      "base": 10
+    },
+    {
+      "risk": 1.2,
+      "retreat": 0.45,
+      "city": 4,
+      "barracks": 6,
+      "enemy": 4,
+      "base": 12
+    },
+    {
+      "risk": 2.0,
+      "retreat": 0.55,
+      "city": 5,
+      "barracks": 7,
+      "enemy": 5,
+      "base": 14
+    }
+  ]
 }
