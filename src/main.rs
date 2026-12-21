@@ -1,4 +1,5 @@
 mod battle;
+mod campaign;
 mod game;
 mod save;
 
@@ -79,10 +80,23 @@ fn main() {
         .init_resource::<Game>()
         .init_resource::<AudioOptions>()
         .insert_resource(Time::<Fixed>::from_hz(60.0))
-        .add_systems(Startup, load_art)
+        .add_systems(Startup, (load_art, load_campaign))
         .add_systems(FixedUpdate, (map_animation, battle_input).chain())
-        .add_systems(Update, (input, draw, scale_text, sound_effects).chain())
+        .add_systems(
+            Update,
+            (sync_campaign, input, draw, scale_text, sound_effects).chain(),
+        )
         .run();
+}
+
+fn load_campaign(mut game: ResMut<Game>) {
+    game.load_profile();
+}
+
+fn sync_campaign(mut game: ResMut<Game>) {
+    if game.needs_campaign_sync() {
+        game.sync_campaign();
+    }
 }
 
 fn asset_path() -> String {
@@ -145,6 +159,50 @@ fn input(
         }
         return;
     }
+    if let Some(menu) = game.menu {
+        if keys.just_pressed(KeyCode::Escape)
+            || pointer.is_some_and(|p| (660. ..820.).contains(&p.x) && (575. ..625.).contains(&p.y))
+        {
+            game.close_menu();
+            return;
+        }
+        if keys.just_pressed(KeyCode::Enter) {
+            if let Some(choice) = game.menu_choice {
+                game.choose_menu(choice);
+            }
+            return;
+        }
+        for (i, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3]
+            .into_iter()
+            .enumerate()
+        {
+            if keys.just_pressed(key) {
+                game.choose_menu(i);
+                return;
+            }
+        }
+        if let Some(p) = pointer {
+            if (180. ..780.).contains(&p.x) && (210. ..510.).contains(&p.y) {
+                game.choose_menu(((p.y - 210.) / 100.) as usize);
+            } else if (180. ..620.).contains(&p.x) && (575. ..625.).contains(&p.y) {
+                if let Some(choice) = game.menu_choice {
+                    game.choose_menu(choice);
+                }
+            }
+        }
+        let _ = menu;
+        return;
+    }
+    if keys.just_pressed(KeyCode::F2)
+        || pointer.is_some_and(|p| (185. ..310.).contains(&p.x) && (20. ..60.).contains(&p.y))
+    {
+        game.open_menu(Menu::Campaign);
+        return;
+    }
+    if keys.just_pressed(KeyCode::Enter) && game.won == Some(0) {
+        game.next_scenario();
+        return;
+    }
     if game.pending.is_some() {
         if keys.just_pressed(KeyCode::KeyA)
             || pointer.is_some_and(|p| (72. ..330.).contains(&p.x) && (600. ..656.).contains(&p.y))
@@ -164,12 +222,12 @@ fn input(
     let header_button = pointer.filter(|p| (20. ..60.).contains(&p.y)).map(|p| p.x);
     if keys.just_pressed(KeyCode::KeyV) || header_button.is_some_and(|x| (320. ..400.).contains(&x))
     {
-        game.save_game();
+        game.open_menu(Menu::Save);
         return;
     }
     if keys.just_pressed(KeyCode::KeyO) || header_button.is_some_and(|x| (400. ..480.).contains(&x))
     {
-        game.load_game();
+        game.open_menu(Menu::Load);
         return;
     }
     if keys.just_pressed(KeyCode::KeyP) || header_button.is_some_and(|x| (480. ..560.).contains(&x))
@@ -250,7 +308,7 @@ fn input(
     if keys.just_pressed(KeyCode::KeyR)
         || pointer.is_some_and(|pos| (756. ..888.).contains(&pos.x) && (20. ..60.).contains(&pos.y))
     {
-        *game = Game::default();
+        game.restart();
         return;
     }
     if game.is_walking() {
@@ -294,7 +352,11 @@ fn input(
             let button = ((pos.x - 72.) / 104.) as usize;
             if pos.x >= 712. {
                 if over {
-                    *game = Game::default();
+                    if game.won == Some(0) && game.scenario + 1 < campaign::scenarios().len() {
+                        game.next_scenario();
+                    } else {
+                        game.restart();
+                    }
                 } else {
                     game.end_turn();
                 }
@@ -403,6 +465,64 @@ fn scale_text(windows: Query<&Window>, mut labels: Query<(&BaseFontSize, &mut Te
     }
 }
 
+fn draw_menu(commands: &mut Commands, game: &Game) {
+    let Some(menu) = game.menu else {
+        return;
+    };
+    panel(commands, 0., 0., 960., 720., "#142b29");
+    let title = match menu {
+        Menu::Campaign => "戰役選關",
+        Menu::Save => "選擇存檔欄位",
+        Menu::Load => "選擇讀檔欄位",
+    };
+    label(commands, title.into(), 180., 105., 32.);
+    label(
+        commands,
+        "選擇後再按一次或按 Enter 確認".into(),
+        180.,
+        158.,
+        18.,
+    );
+    for i in 0..3 {
+        let y = 210. + i as f32 * 100.;
+        let chosen = game.menu_choice == Some(i);
+        panel(
+            commands,
+            180.,
+            y,
+            600.,
+            90.,
+            if chosen { "#42654d" } else { "#263d43" },
+        );
+        let (name, detail) = match menu {
+            Menu::Campaign => {
+                let scenario = &campaign::scenarios()[i];
+                (
+                    scenario.name.clone(),
+                    if i <= game.unlocked {
+                        scenario.description.clone()
+                    } else {
+                        "尚未解鎖".into()
+                    },
+                )
+            }
+            _ => (format!("欄位 {}", i + 1), Game::slot_summary(i)),
+        };
+        label(
+            commands,
+            format!("[{}] {}", i + 1, name),
+            198.,
+            y + 10.,
+            23.,
+        );
+        label(commands, detail, 198., y + 48., 17.);
+    }
+    panel(commands, 180., 575., 440., 50., "#42654d");
+    label(commands, "[Enter] 確認".into(), 198., 586., 20.);
+    panel(commands, 660., 575., 160., 50., "#263d43");
+    label(commands, "[Esc] 返回".into(), 675., 586., 20.);
+}
+
 fn draw(
     mut commands: Commands,
     game: Res<Game>,
@@ -426,7 +546,13 @@ fn draw(
         draw_arena(&mut commands, arena, &assets);
         return;
     }
-    label(&mut commands, "三國爭鋒".into(), 72., 20., 30.);
+    if game.menu.is_some() {
+        draw_menu(&mut commands, &game);
+        return;
+    }
+    label(&mut commands, "三國爭鋒".into(), 72., 20., 26.);
+    panel(&mut commands, 185., 20., 125., 40., "#263d43");
+    label(&mut commands, "[F2] 戰役".into(), 193., 28., 16.);
     for (x, title) in [(320., "[V] 存檔"), (400., "[O] 讀檔"), (480., "[P] 補兵")] {
         panel(&mut commands, x, 20., 76., 40., "#263d43");
         label(&mut commands, title.into(), x + 4., 28., 15.);
@@ -443,8 +569,13 @@ fn draw(
     label(
         &mut commands,
         format!(
-            "第 {} 回合　軍費 {}　糧草 {}　下回合 ＋{}／＋{}",
-            game.round, game.funds[0], game.food[0], income, harvest
+            "{}　第 {} 回合　軍費 {}　糧草 {}　下回合 ＋{}／＋{}",
+            campaign::scenarios()[game.scenario].name,
+            game.round,
+            game.funds[0],
+            game.food[0],
+            income,
+            harvest
         ),
         72.,
         68.,
@@ -642,7 +773,11 @@ fn draw(
         label(
             &mut commands,
             if game.won.is_some() || game.drawn {
-                "重新開始".into()
+                if game.won == Some(0) && game.scenario + 1 < campaign::scenarios().len() {
+                    "[Enter] 下一關".into()
+                } else {
+                    "重新開始".into()
+                }
             } else {
                 "[空白鍵] 結束回合".into()
             },

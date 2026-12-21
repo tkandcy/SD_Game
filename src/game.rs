@@ -182,10 +182,26 @@ pub struct Game {
     rng: u32,
     rest_until: Vec<Vec<u32>>,
     pub load_armed: bool,
+    pub scenario: usize,
+    pub unlocked: usize,
+    pub menu: Option<Menu>,
+    pub menu_choice: Option<usize>,
+    profile_saved: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    Campaign,
+    Save,
+    Load,
 }
 
 #[derive(Serialize, Deserialize)]
 struct SaveData {
+    #[serde(default)]
+    scenario: usize,
+    #[serde(default)]
+    unlocked: usize,
     version: u32,
     units: Vec<Unit>,
     owner: Vec<Option<usize>>,
@@ -203,7 +219,13 @@ struct SaveData {
 
 impl Default for Game {
     fn default() -> Self {
-        let data: Map = serde_json::from_str(include_str!("../assets/frontier.json"))
+        Self::for_scenario(0)
+    }
+}
+
+impl Game {
+    pub fn for_scenario(scenario: usize) -> Self {
+        let data: Map = serde_json::from_str(&crate::campaign::map_data(scenario))
             .expect("Invalid assets/frontier.json");
         let size = data.width * data.height;
         assert_eq!((data.width, data.height), (24, 16));
@@ -269,6 +291,11 @@ impl Default for Game {
             rng: 1234567,
             rest_until: vec![vec![0; roster_size]; 2],
             load_armed: false,
+            scenario,
+            unlocked: scenario,
+            menu: None,
+            menu_choice: None,
+            profile_saved: scenario,
         };
         for side in 0..2 {
             let base = game.data.bases[side];
@@ -283,9 +310,143 @@ impl Default for Game {
 }
 
 impl Game {
+    pub fn load_profile(&mut self) {
+        if let Ok(raw) = crate::save::read_profile() {
+            if let Ok(n) = serde_json::from_str::<usize>(&raw) {
+                self.unlocked = n.min(crate::campaign::scenarios().len() - 1);
+                self.profile_saved = self.unlocked;
+            }
+        }
+    }
+
+    pub fn needs_campaign_sync(&self) -> bool {
+        (self.won == Some(0)
+            && self.unlocked < (self.scenario + 1).min(crate::campaign::scenarios().len() - 1))
+            || self.unlocked > self.profile_saved
+    }
+
+    pub fn sync_campaign(&mut self) {
+        if self.won == Some(0) {
+            self.unlocked = self
+                .unlocked
+                .max((self.scenario + 1).min(crate::campaign::scenarios().len() - 1));
+        }
+        if self.unlocked > self.profile_saved {
+            match crate::save::write_profile(&self.unlocked.to_string()) {
+                Ok(()) => self.profile_saved = self.unlocked,
+                Err(e) => {
+                    self.profile_saved = self.unlocked;
+                    self.message = format!("戰役進度儲存失敗　{e}");
+                }
+            }
+        }
+    }
+
+    pub fn open_menu(&mut self, menu: Menu) {
+        if self.arena.is_none()
+            && !self.is_walking()
+            && self.pending.is_none()
+            && self.tactics_actor.is_none()
+        {
+            self.menu = Some(menu);
+            self.menu_choice = None;
+            self.load_armed = false;
+        }
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+        self.menu_choice = None;
+    }
+
+    pub fn choose_menu(&mut self, choice: usize) {
+        let Some(menu) = self.menu else {
+            return;
+        };
+        let count = if menu == Menu::Campaign {
+            crate::campaign::scenarios().len()
+        } else {
+            3
+        };
+        if choice >= count {
+            return;
+        }
+        if menu == Menu::Campaign && choice > self.unlocked {
+            self.message = "關卡尚未解鎖".into();
+            return;
+        }
+        if self.menu_choice != Some(choice) {
+            self.menu_choice = Some(choice);
+            return;
+        }
+        self.close_menu();
+        match menu {
+            Menu::Campaign => self.start_scenario(choice, false),
+            Menu::Save => self.save_game(choice),
+            Menu::Load => self.load_game(choice),
+        }
+    }
+
+    pub fn slot_summary(slot: usize) -> String {
+        let Ok(raw) = crate::save::read(slot) else {
+            return "空欄位".into();
+        };
+        let Ok(s) = serde_json::from_str::<SaveData>(&raw) else {
+            return "存檔格式無效".into();
+        };
+        let name = crate::campaign::scenarios()
+            .get(s.scenario)
+            .map(|s| s.name.as_str())
+            .unwrap_or("未知關卡");
+        format!("{name}　第 {} 回合", s.round)
+    }
+
+    pub fn start_scenario(&mut self, scenario: usize, carry: bool) {
+        if scenario >= crate::campaign::scenarios().len() || scenario > self.unlocked {
+            return;
+        }
+        let mut next = Self::for_scenario(scenario);
+        next.unlocked = self.unlocked;
+        next.profile_saved = self.profile_saved;
+        next.difficulty = self.difficulty;
+        if carry {
+            for kind in 0..self.roster[0].len() {
+                if kind != 3 && !self.data.units[kind].infantry {
+                    next.roster[0][kind] = self.roster[0][kind];
+                }
+            }
+            for id in 0..next.units.len() {
+                if next.units[id].side == 0 {
+                    let kind = next.units[id].kind;
+                    let progress = next.roster[0][kind];
+                    let stats = next.attributes(0, kind, progress.level);
+                    next.units[id].progress = progress;
+                    next.units[id].hp = stats.hp;
+                    next.units[id].mp = stats.mp;
+                    next.units[id].soldiers = stats.capacity;
+                }
+            }
+        }
+        next.message = format!("進入 {}", crate::campaign::scenarios()[scenario].name);
+        *self = next;
+    }
+
+    pub fn next_scenario(&mut self) {
+        self.sync_campaign();
+        if self.won == Some(0) && self.scenario + 1 < crate::campaign::scenarios().len() {
+            self.start_scenario(self.scenario + 1, true);
+        }
+    }
+
+    pub fn restart(&mut self) {
+        self.start_scenario(self.scenario, false);
+    }
+
     fn snapshot(&self) -> SaveData {
         SaveData {
             version: 1,
+            scenario: self.scenario,
+            unlocked: self.unlocked,
             units: self.units.clone(),
             owner: self.owner.clone(),
             funds: self.funds,
@@ -301,7 +462,7 @@ impl Game {
         }
     }
 
-    pub fn save_game(&mut self) {
+    pub fn save_game(&mut self, slot: usize) {
         if self.arena.is_some()
             || self.is_walking()
             || self.pending.is_some()
@@ -313,24 +474,19 @@ impl Game {
         let data = self.snapshot();
         let result = serde_json::to_string(&data)
             .map_err(|e| e.to_string())
-            .and_then(|json| crate::save::write(&json));
+            .and_then(|json| crate::save::write(slot, &json));
         self.message = match result {
             Ok(()) => "存檔成功".into(),
             Err(e) => format!("存檔失敗　{e}"),
         };
     }
 
-    pub fn load_game(&mut self) {
+    pub fn load_game(&mut self, slot: usize) {
         if self.arena.is_some() || self.is_walking() {
             return;
         }
-        if !self.load_armed {
-            self.load_armed = true;
-            self.message = "讀檔會取代目前進度，再按 O 確認".into();
-            return;
-        }
         self.load_armed = false;
-        let result = crate::save::read().and_then(|json| self.restore_game(&json));
+        let result = crate::save::read(slot).and_then(|json| self.restore_game(&json));
         self.message = match result {
             Ok(()) => "讀檔成功".into(),
             Err(e) => format!("讀檔失敗　{e}"),
@@ -339,6 +495,19 @@ impl Game {
 
     fn restore_game(&mut self, json: &str) -> Result<(), String> {
         let mut s: SaveData = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if s.scenario >= crate::campaign::scenarios().len()
+            || s.unlocked >= crate::campaign::scenarios().len()
+        {
+            return Err("戰役進度無效".into());
+        }
+        if s.scenario != self.scenario {
+            let mut replacement = Self::for_scenario(s.scenario);
+            replacement.unlocked = self.unlocked.max(s.unlocked);
+            replacement.profile_saved = self.profile_saved;
+            replacement.restore_game(json)?;
+            *self = replacement;
+            return Ok(());
+        }
         let size = self.data.width * self.data.height;
         // Version 1 saves made before the roster expansion contain five entries.
         if s.roster.len() == 2 && s.rest_until.len() == 2 {
@@ -396,6 +565,7 @@ impl Game {
             );
             u.route.clear();
         }
+        self.unlocked = self.unlocked.max(s.unlocked).max(s.scenario);
         self.units = s.units;
         self.owner = s.owner;
         self.funds = s.funds;
@@ -1521,6 +1691,72 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn campaign_maps_have_valid_starts_and_distinct_terrain() {
+        let mut previous = None;
+        for id in 0..crate::campaign::scenarios().len() {
+            let game = Game::for_scenario(id);
+            let d = &game.data;
+            assert!(d.starting_cities.iter().all(|p| d.cities.contains(p)));
+            assert!(d.starting_barracks.iter().all(|p| d.barracks.contains(p)));
+            assert!(d.bases[0] % d.width + 1 < d.width);
+            assert!(d.bases[1] % d.width > 0);
+            assert_ne!(d.bases[0] + 1, d.bases[1] - 1);
+            assert!(d
+                .forest
+                .iter()
+                .chain(&d.water)
+                .all(|&p| p < d.width * d.height));
+            if let Some(ref water) = previous {
+                assert_ne!(water, &d.water);
+            }
+            previous = Some(d.water.clone());
+        }
+    }
+
+    #[test]
+    fn campaign_selection_requires_unlock_and_confirmation() {
+        let mut game = Game::default();
+        game.open_menu(Menu::Campaign);
+        game.choose_menu(1);
+        assert_eq!(game.menu_choice, None);
+        game.unlocked = 1;
+        game.choose_menu(1);
+        assert_eq!(game.scenario, 0);
+        game.choose_menu(1);
+        assert_eq!(game.scenario, 1);
+        assert!(game.menu.is_none());
+    }
+
+    #[test]
+    fn campaign_carries_player_progress_and_restores_map_from_save() {
+        let mut game = Game::default();
+        game.award(1, 120);
+        game.unlocked = 1;
+        game.profile_saved = 1;
+        game.won = Some(0);
+        game.next_scenario();
+        assert_eq!(game.scenario, 1);
+        assert_eq!(game.units[1].progress.level, 2);
+        assert_eq!(game.round, 1);
+        let json = serde_json::to_string(&game.snapshot()).unwrap();
+        let mut restored = Game::default();
+        restored.restore_game(&json).unwrap();
+        assert_eq!(restored.scenario, 1);
+        assert_eq!(restored.units[1].progress.level, 2);
+        assert_eq!(restored.data.bases, game.data.bases);
+        assert_eq!(restored.unlocked, 1);
+    }
+
+    #[test]
+    fn invalid_campaign_save_does_not_replace_game() {
+        let mut game = Game::default();
+        let mut save = serde_json::to_value(game.snapshot()).unwrap();
+        save["scenario"] = serde_json::json!(999);
+        assert!(game.restore_game(&save.to_string()).is_err());
+        assert_eq!(game.scenario, 0);
+    }
 
     #[test]
     fn exclusive_tactics_are_restricted_and_heal() {
