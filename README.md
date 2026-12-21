@@ -2,6 +2,8 @@
 
 原創高清 Q 版三國戰棋，蜀魏兩軍、呂布守主城，戰鬥統一為俯視八方向。
 
+正式版以 Windows 原生版為目標。共用規格與交接紀錄見 DESIGN.md。
+
 ## 試玩
 
 - Windows 執行 Play.ps1，網頁使用 Play-Web.ps1；手機同 Wi-Fi 可用 Play-Web.ps1 -Lan。
@@ -72,7 +74,7 @@ assets/weapons.json 的 combat 區段集中設定格距、爆炸半徑、扣血�
 
 ## GitHub Pages 線上試玩與自動部署
 
-正式網址：https://tkandcy.github.io/SD_Game/
+選用網頁試玩：https://tkandcy.github.io/SD_Game/
 
 推送至 main 後，.github/workflows/pages.yml 會使用 Cargo.lock 建置 release WebAssembly，檢查 /SD_Game/ 子目錄資源路徑，再部署至 GitHub Pages。首次建置需下載 Rust 依賴，之後沿用快取。亦可在 Actions 頁面手動執行 Deploy web game to GitHub Pages。部署失敗時保留上一次已上線版本。
 
