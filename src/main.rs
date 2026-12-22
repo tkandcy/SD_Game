@@ -752,6 +752,9 @@ fn input(
 }
 
 fn map_animation(mut game: ResMut<Game>, time: Res<Time<Fixed>>) {
+    if game.map_fire.is_some() {
+        game.tick_map_fire(time.delta_secs());
+    }
     if game.skirmish.as_ref().is_some_and(|s| s.playing()) {
         game.tick_skirmish(time.delta_secs());
     }
@@ -1078,7 +1081,7 @@ fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
                     };
                     frame = if phase < 0.25 { 3 } else { 4 };
                 }
-                if e.target == id && !e.action.friendly() && (0.45..0.75).contains(&phase) {
+                if e.target == id && e.hit && (0.45..0.75).contains(&phase) {
                     frame = 5;
                     tint = Color::srgb(1., 0.65, 0.5);
                     sprite_x += if side == 0 { -8. } else { 8. };
@@ -1130,7 +1133,7 @@ fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
         }
     }
     if let Some(e) = event {
-        if (0.4..0.75).contains(&phase) {
+        if e.hit && (0.4..0.75).contains(&phase) {
             let side = game.units[e.target].side;
             let slot = s.teams[side]
                 .iter()
@@ -1145,6 +1148,21 @@ fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
                     + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 8.) * (14. + phase * 22.);
                 effect(commands, p.x, p.y, 6., 4., "#ffdc88");
             }
+        }
+        if e.hit && e.action == SkirmishAction::Fire && phase >= 0.4 {
+            let side = game.units[e.target].side;
+            let slot = s.teams[side]
+                .iter()
+                .position(|&id| id == e.target)
+                .unwrap_or(0);
+            flame_effect(
+                commands,
+                if side == 0 { 237. } else { 565. },
+                131. + slot as f32 * 79.,
+                phase * 8.,
+                1.0,
+                12,
+            );
         }
     }
     if s.auto_battle && s.playing() {
@@ -1956,6 +1974,20 @@ fn draw(
             label(&mut commands, "俯".into(), x + 53., y + 16., 12.);
         }
     }
+    if let Some(fire) = &game.map_fire {
+        let vx = (fire.pos % game.data.width) as f32 - game.camera.0 as f32;
+        let vy = (fire.pos / game.data.width) as f32 - game.camera.1 as f32;
+        if (0.0..12.0).contains(&vx) && (0.0..8.0).contains(&vy) {
+            flame_effect(
+                &mut commands,
+                105. + vx * 68.,
+                151. + vy * 60.,
+                fire.elapsed * 12.,
+                1.1,
+                35,
+            );
+        }
+    }
     if game.command_mode == Some(CommandMode::Menu) {
         for (i, command) in game.map_commands().into_iter().enumerate() {
             let x = 72. + (i % 3) as f32 * 272.;
@@ -2374,6 +2406,39 @@ fn character(
 fn effect(commands: &mut Commands, x: f32, y: f32, w: f32, h: f32, color: &str) {
     let entity = panel(commands, x, y, w, h, color);
     commands.entity(entity).insert(GlobalZIndex(10));
+}
+
+fn flame_effect(commands: &mut Commands, x: f32, bottom: f32, time: f32, scale: f32, z: i32) {
+    let mut flame = |dx: f32, dy: f32, w: f32, h: f32, color: &str| {
+        let tile = panel(
+            commands,
+            x + dx * scale,
+            bottom + dy * scale,
+            w * scale,
+            h * scale,
+            color,
+        );
+        commands.entity(tile).insert(GlobalZIndex(z));
+    };
+    for i in 0..5 {
+        let dx = (i as f32 - 2.) * 8.;
+        let flicker = (time * 1.7 + i as f32 * 2.1).sin();
+        let height = 23. + 9. * flicker + if i == 2 { 9. } else { 0. };
+        flame(dx - 5., -8., 11., 8., "#c34b20");
+        flame(dx - 4., -height * 0.65, 8., height * 0.65 - 6., "#f07722");
+        flame(dx + flicker * 3. - 2., -height, 4., height * 0.4, "#ff9c31");
+        flame(dx - 2., -15., 5., 13., "#ffe18a");
+    }
+    for i in 0..5 {
+        let rise = (time * 0.12 + i as f32 * 0.19).fract();
+        flame(
+            (i as f32 - 2.) * 8. + (time + i as f32).sin() * 4.,
+            -28. - rise * 28.,
+            3.,
+            3.,
+            "#ffb34f",
+        );
+    }
 }
 
 fn draw_arena(commands: &mut Commands, arena: &battle::Arena, assets: &AssetServer) {

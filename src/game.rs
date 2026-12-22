@@ -7,9 +7,7 @@ mod strategy;
 
 #[path = "skirmish.rs"]
 mod skirmish;
-#[cfg(test)]
-use skirmish::SkirmishAction;
-pub use skirmish::{BattleMenu, Skirmish};
+pub use skirmish::{BattleMenu, Skirmish, SkirmishAction};
 
 #[derive(Deserialize)]
 pub struct Model {
@@ -195,6 +193,7 @@ pub struct Game {
     pub mode: Mode,
     pub arena: Option<Arena>,
     pub skirmish: Option<Skirmish>,
+    pub map_fire: Option<MapFire>,
     pub battle_items: [u32; 2],
     encounter: Option<(usize, usize)>,
     rules: Rules,
@@ -236,6 +235,11 @@ pub struct Game {
     pub command_mode: Option<CommandMode>,
     pub command_index: usize,
     preview_origin: Option<(usize, usize, usize)>,
+}
+
+pub struct MapFire {
+    pub pos: usize,
+    pub elapsed: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -521,6 +525,7 @@ impl Game {
             mode: Mode::Overhead,
             arena: None,
             skirmish: None,
+            map_fire: None,
             battle_items: starting_battle_items(),
             encounter: None,
             rules: Rules::load(),
@@ -1274,6 +1279,7 @@ impl Game {
         self.command_index = 0;
         self.cursor = self.data.bases[0] + 1;
         self.skirmish = None;
+        self.map_fire = None;
         self.battle_items = s.battle_items;
         self.pending = None;
         self.tactics_actor = None;
@@ -1323,6 +1329,15 @@ impl Game {
                 unit.visual_pos += delta.normalize() * step;
             }
             unit.walk_clock += dt;
+        }
+    }
+
+    pub fn tick_map_fire(&mut self, dt: f32) {
+        if let Some(fire) = &mut self.map_fire {
+            fire.elapsed += dt;
+            if fire.elapsed >= 1.2 {
+                self.map_fire = None;
+            }
         }
     }
 
@@ -1548,15 +1563,11 @@ impl Game {
         if self.preview_origin.is_none() {
             options.push(MapCommand::Move);
         }
-        if self
-            .units
-            .iter()
-            .any(|e| e.side != u.side && self.distance(e.pos, u.pos) == 1)
-        {
+        if self.has_adjacent_enemy(id) {
             options.push(MapCommand::Attack);
             options.push(MapCommand::Duel);
+            options.push(MapCommand::Tactics);
         }
-        options.push(MapCommand::Tactics);
         if self.owner[u.pos] == Some(u.side) {
             options.push(MapCommand::Supply);
         }
@@ -1813,7 +1824,7 @@ impl Game {
 
     pub fn open_tactics(&mut self) {
         if let Some(id) = self.selected {
-            if !self.units[id].moved && self.units[id].kind != 3 {
+            if !self.units[id].moved && self.units[id].kind != 3 && self.has_adjacent_enemy(id) {
                 self.tactics_actor = Some(id);
                 self.tactic_choice = None;
             }
@@ -1847,6 +1858,14 @@ impl Game {
         (a % w).abs_diff(b % w) + (a / w).abs_diff(b / w)
     }
 
+    fn has_adjacent_enemy(&self, id: usize) -> bool {
+        self.units.get(id).is_some_and(|u| {
+            self.units
+                .iter()
+                .any(|e| e.side != u.side && self.distance(e.pos, u.pos) == 1)
+        })
+    }
+
     pub fn cast_tactic(&mut self, actor: usize, target: usize, choice: usize) -> bool {
         let (Some(a), Some(b), Some(t)) = (
             self.units.get(actor),
@@ -1861,6 +1880,7 @@ impl Game {
         );
         if a.moved
             || a.kind == 3
+            || !self.has_adjacent_enemy(actor)
             || t.side.is_some_and(|s| s != a.side)
             || t.kind.is_some_and(|k| k != a.kind)
             || a.mp < t.mp
@@ -1880,6 +1900,12 @@ impl Game {
             (70 + ((x.intelligence as i32 - y.intelligence as i32) * 8 / 10)).clamp(15, 95);
         self.rng = self.rng.wrapping_mul(1664525).wrapping_add(1013904223);
         let success = friendly || (self.rng % 100) < chance as u32;
+        if success && effect == "fire" {
+            self.map_fire = Some(MapFire {
+                pos: self.units[target].pos,
+                elapsed: 0.,
+            });
+        }
         self.units[actor].mp -= cost;
         self.units[actor].moved = true;
         if success {
@@ -2689,6 +2715,7 @@ mod tests {
         let mut game = Game::default();
         let start = game.units[1].pos;
         let dest = start + game.data.width;
+        game.units[3].pos = dest + 1;
         game.units[1].hp = 1;
         game.focus_confirm(start);
         select_map_command(&mut game, MapCommand::Move);
@@ -2699,6 +2726,36 @@ mod tests {
         game.focus_confirm(dest);
         assert!(game.units[1].hp > 1 && game.units[1].moved);
         assert!(game.command_mode.is_none());
+    }
+
+    #[test]
+    fn tactics_require_a_cardinal_enemy_and_fire_only_shows_on_hit() {
+        let mut game = Game::default();
+        let pos = game.units[1].pos;
+        game.units[3].pos = pos + game.data.width + 1;
+        game.selected = Some(1);
+        assert!(!game.map_commands().contains(&MapCommand::Tactics));
+        assert!(!game.cast_tactic(1, 1, 5));
+        game.units[3].pos = pos + 1;
+        assert!(game.map_commands().contains(&MapCommand::Tactics));
+        let soldiers = game.units[3].soldiers;
+        let mut hits = 0;
+        let mut misses = 0;
+        for seed in 0..100 {
+            game.rng = seed;
+            game.units[1].moved = false;
+            game.units[1].mp = 100;
+            game.units[3].soldiers = soldiers;
+            game.map_fire = None;
+            assert!(game.cast_tactic(1, 3, 0));
+            if let Some(fire) = &game.map_fire {
+                assert_eq!(fire.pos, pos + 1);
+                hits += 1;
+            } else {
+                misses += 1;
+            }
+        }
+        assert!(hits > 0 && misses > 0);
     }
 
     fn example_record(choice: i32, grade: u8, missions: usize) -> crate::campaign::StageRecord {
@@ -3066,6 +3123,7 @@ mod tests {
         let pos = game.data.starting_cities[0];
         game.spawn(0, pos, 5, false);
         let id = game.units.len() - 1;
+        game.units[3].pos = pos + 1;
         let max_hp = game.attributes(0, 5, 1).hp;
         game.units[id].hp = 1;
         game.selected = Some(id);
@@ -3147,6 +3205,7 @@ mod tests {
     #[test]
     fn tactics_spend_mp_and_action_and_apply_friendly_buff() {
         let mut game = Game::default();
+        game.units[3].pos = game.units[1].pos + 1;
         let mp = game.units[1].mp;
         assert!(game.cast_tactic(1, 1, 5));
         assert_eq!(game.units[1].mp, mp - 20);

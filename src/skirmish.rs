@@ -122,6 +122,28 @@ mod party_tests {
             BattleMenu::Main
         ));
     }
+
+    #[test]
+    fn fire_events_distinguish_hits_from_failures() {
+        let mut hits = 0;
+        let mut misses = 0;
+        for seed in 0..100 {
+            let mut game = Game::default();
+            game.rng = seed;
+            game.start_skirmish(1, 3);
+            game.battle_pick(2);
+            game.battle_pick(0);
+            game.battle_pick(0);
+            let event = &game.skirmish.as_ref().unwrap().playback[0];
+            assert_eq!(event.action, SkirmishAction::Fire);
+            if event.hit {
+                hits += 1;
+            } else {
+                misses += 1;
+            }
+        }
+        assert!(hits > 0 && misses > 0);
+    }
 }
 
 fn rules() -> &'static Ruleset {
@@ -206,6 +228,7 @@ pub struct BattleEvent {
     pub before: u32,
     pub message: String,
     pub round: u32,
+    pub hit: bool,
 }
 
 impl Skirmish {
@@ -619,6 +642,7 @@ impl Game {
                             before,
                             message: s.log.last().cloned().unwrap_or_default(),
                             round: s.round,
+                            hit: false,
                         });
                         return;
                     }
@@ -656,6 +680,7 @@ impl Game {
                 before,
                 message: s.log.last().cloned().unwrap_or_default(),
                 round: s.round,
+                hit: matches!(action, SkirmishAction::Attack | SkirmishAction::Fire),
             });
         }
     }
