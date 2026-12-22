@@ -439,6 +439,62 @@ fn input(
         }
         return;
     }
+    if game.formation.is_some() {
+        let available = game.formation_available();
+        let count = available.len() + 1;
+        for (key, step) in [(KeyCode::ArrowUp, -1), (KeyCode::ArrowDown, 1)] {
+            if keys.just_pressed(key) {
+                game.formation_cursor =
+                    (game.formation_cursor as i32 + step).rem_euclid(count as i32) as usize;
+                return;
+            }
+        }
+        for (i, key) in [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if keys.just_pressed(key) && i < available.len() {
+                game.formation_cursor = i;
+                game.formation_toggle(available[i]);
+                return;
+            }
+        }
+        if keys.just_pressed(KeyCode::Escape) {
+            game.briefing = true;
+            return;
+        }
+        if keys.just_pressed(KeyCode::KeyC) {
+            game.formation_confirm();
+            return;
+        }
+        if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {
+            let index = game.formation_cursor;
+            if index == available.len() {
+                game.formation_confirm();
+            } else {
+                game.formation_toggle(available[index]);
+            }
+            return;
+        }
+        if let Some(p) = pointer {
+            if (75. ..410.).contains(&p.x) && (150. ..510.).contains(&p.y) {
+                let index = ((p.y - 150.) / 72.) as usize;
+                if let Some(&kind) = available.get(index) {
+                    game.formation_cursor = index;
+                    game.formation_toggle(kind);
+                }
+            } else if (535. ..890.).contains(&p.x) && (590. ..660.).contains(&p.y) {
+                game.formation_confirm();
+            }
+        }
+        return;
+    }
     if keys.just_pressed(KeyCode::F5)
         || pointer.is_some_and(|p| (630. ..746.).contains(&p.x) && (68. ..100.).contains(&p.y))
     {
@@ -812,11 +868,138 @@ fn battle_portrait(commands: &mut Commands, assets: &AssetServer, path: &str) {
     ));
 }
 
+fn draw_formation(commands: &mut Commands, game: &Game, assets: &AssetServer) {
+    let Some(selected) = &game.formation else {
+        return;
+    };
+    let available = game.formation_available();
+    let preview = available
+        .get(game.formation_cursor)
+        .copied()
+        .unwrap_or(game.formation_leader());
+    let bg = panel(commands, 0., 0., 960., 720., "#142b29");
+    commands.entity(bg).insert(GlobalZIndex(-1));
+    label(
+        commands,
+        format!("第 {} 關｜出戰編隊", game.scenario + 1),
+        75.,
+        35.,
+        30.,
+    );
+    label(
+        commands,
+        format!("已選 {}／{} 人", selected.len(), game.formation_limit()),
+        660.,
+        42.,
+        21.,
+    );
+    panel(commands, 72., 105., 345., 455., "#263d43");
+    panel(commands, 428., 105., 205., 455., "#263d43");
+    panel(commands, 644., 105., 244., 455., "#263d43");
+    label(commands, "可選武將".into(), 90., 115., 21.);
+    label(commands, "出戰名單".into(), 444., 115., 21.);
+    label(commands, "武將資料".into(), 660., 115., 21.);
+    for (i, &kind) in available.iter().enumerate() {
+        let y = 150. + i as f32 * 72.;
+        if i == game.formation_cursor {
+            let row = panel(commands, 80., y + 3., 329., 64., "#42654d");
+            commands.entity(row).insert(GlobalZIndex(1));
+        }
+        character(
+            commands,
+            assets,
+            &game.data.animations[0][kind],
+            0,
+            false,
+            88.,
+            y + 3.,
+            62.,
+            Color::WHITE,
+        );
+        label(
+            commands,
+            format!("[{}] {}", i + 1, game.character_name(0, kind)),
+            157.,
+            y + 8.,
+            20.,
+        );
+        let status = if kind == game.formation_leader() {
+            "必出"
+        } else if selected.contains(&kind) {
+            "已選"
+        } else {
+            "候選"
+        };
+        label(commands, status.into(), 158., y + 36., 15.);
+    }
+    for (i, &kind) in selected.iter().enumerate() {
+        label(
+            commands,
+            format!("{}　{}", i + 1, game.character_name(0, kind)),
+            444.,
+            160. + i as f32 * 59.,
+            19.,
+        );
+    }
+    let progress = game.formation_progress(preview);
+    let a = game.attributes(0, preview, progress.level);
+    character(
+        commands,
+        assets,
+        &game.data.animations[0][preview],
+        0,
+        false,
+        681.,
+        151.,
+        164.,
+        Color::WHITE,
+    );
+    label(
+        commands,
+        format!("{}　LV {}", game.character_name(0, preview), progress.level),
+        660.,
+        319.,
+        20.,
+    );
+    for (i, line) in [
+        format!("兵力 {}", a.capacity),
+        format!("武力 {}　智力 {}", a.martial, a.intelligence),
+        format!("攻擊 {}　防禦 {}", a.attack, a.defense),
+        format!("體力 {}　MP {}", a.hp, a.mp),
+        format!("武器 {}", game.data.units[preview].weapon),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        label(commands, line, 660., 354. + i as f32 * 32., 16.);
+    }
+    let button = panel(commands, 535., 590., 355., 70., "#42654d");
+    if game.formation_cursor == available.len() {
+        commands.entity(button).insert(GlobalZIndex(1));
+    }
+    label(commands, "[C] 確認出戰".into(), 560., 609., 22.);
+    label(
+        commands,
+        "↑↓ 選擇　Enter 加入／取消　數字鍵亦可選擇".into(),
+        75.,
+        607.,
+        17.,
+    );
+    label(
+        commands,
+        "選至上限後，先取消已選武將再更換。".into(),
+        75.,
+        648.,
+        15.,
+    );
+}
+
 fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
     let Some(s) = &game.skirmish else {
         return;
     };
-    panel(commands, 0., 0., 960., 720., "#08090b");
+    let bg = panel(commands, 0., 0., 960., 720., "#08090b");
+    commands.entity(bg).insert(GlobalZIndex(-1));
     label(
         commands,
         format!("普通交戰　第 {}／{} 回合", s.round, s.limit),
@@ -913,20 +1096,36 @@ fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
                 tint,
             );
             let bar_x = if side == 0 { 275. } else { 700. };
-            panel(commands, bar_x, y + 43., 180., 13., "#344345");
+            let track = panel(commands, bar_x, y + 55., 180., 12., "#344345");
+            commands.entity(track).insert(GlobalZIndex(1));
             let ratio = (soldiers as f32 / stats.capacity.max(1) as f32).clamp(0., 1.);
             if ratio > 0. {
-                panel(commands, bar_x, y + 43., 180. * ratio, 13., "#56c83f");
+                let fill = panel(
+                    commands,
+                    bar_x,
+                    y + 55.,
+                    180. * ratio,
+                    12.,
+                    if ratio > 0.6 {
+                        "#56c83f"
+                    } else if ratio > 0.3 {
+                        "#e7bc42"
+                    } else {
+                        "#df5847"
+                    },
+                );
+                commands.entity(fill).insert(GlobalZIndex(2));
             }
             for tick in 1..18 {
-                panel(
+                let mark = panel(
                     commands,
                     bar_x + tick as f32 * 10.,
-                    y + 45.,
+                    y + 57.,
                     2.,
                     9.,
                     "#d5e8c6",
                 );
+                commands.entity(mark).insert(GlobalZIndex(3));
             }
         }
     }
@@ -1552,6 +1751,10 @@ fn draw(
     }
     if game.briefing {
         draw_briefing(&mut commands, &game);
+        return;
+    }
+    if game.formation.is_some() {
+        draw_formation(&mut commands, &game, &assets);
         return;
     }
     if (game.won.is_some() || game.drawn) && !game.result_dismissed {

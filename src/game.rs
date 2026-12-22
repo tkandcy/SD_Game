@@ -122,6 +122,22 @@ pub struct Progress {
     pub level: u32,
     pub exp: u32,
 }
+
+#[derive(Deserialize)]
+struct FormationRules {
+    limits: Vec<usize>,
+    leader: usize,
+    available: Vec<Vec<usize>>,
+    default_order: Vec<usize>,
+}
+
+fn formation_rules() -> &'static FormationRules {
+    static RULES: std::sync::OnceLock<FormationRules> = std::sync::OnceLock::new();
+    RULES.get_or_init(|| {
+        serde_json::from_str(include_str!("../assets/formation.json"))
+            .expect("Invalid formation rules")
+    })
+}
 impl Default for Progress {
     fn default() -> Self {
         Self { level: 1, exp: 0 }
@@ -196,6 +212,8 @@ pub struct Game {
     pub menu_choice: Option<usize>,
     profile_saved: usize,
     pub briefing: bool,
+    pub formation: Option<Vec<usize>>,
+    pub formation_cursor: usize,
     pub result_dismissed: bool,
     pub hold: [u32; 2],
     pub losses: [u32; 2],
@@ -213,6 +231,7 @@ pub struct Game {
     pub review_open: bool,
     pub review_index: usize,
     entry_roster: Vec<Progress>,
+    entry_formation: Vec<usize>,
     pub cursor: usize,
     pub command_mode: Option<CommandMode>,
     pub command_index: usize,
@@ -272,6 +291,8 @@ struct SaveData {
     run_records: Vec<Option<crate::campaign::StageRecord>>,
     #[serde(default)]
     entry_roster: Vec<Progress>,
+    #[serde(default)]
+    entry_formation: Vec<usize>,
     #[serde(default = "starting_battle_items")]
     battle_items: [u32; 2],
     version: u32,
@@ -295,7 +316,143 @@ impl Default for Game {
     }
 }
 
+#[cfg(test)]
+mod formation_tests {
+    use super::*;
+
+    #[test]
+    fn first_stage_requires_liu_and_limits_unique_choices() {
+        let mut game = Game::default();
+        assert_eq!(game.formation_limit(), 3);
+        game.formation_toggle(5);
+        game.formation_toggle(0);
+        assert_eq!(game.formation.as_ref().unwrap(), &[5, 1, 2]);
+        game.formation_toggle(2);
+        game.formation_toggle(0);
+        game.formation_toggle(6);
+        assert_eq!(game.formation.as_ref().unwrap(), &[5, 1, 0]);
+        assert!(game.formation_confirm());
+        assert!(game.formation.is_none());
+        assert_eq!(
+            game.units
+                .iter()
+                .filter(|u| u.side == 0 && u.kind != 3)
+                .count(),
+            3
+        );
+        assert!(game.units.iter().any(|u| u.side == 0 && u.kind == 5));
+        let positions: std::collections::HashSet<_> = game.units.iter().map(|u| u.pos).collect();
+        assert_eq!(positions.len(), game.units.len());
+    }
+
+    #[test]
+    fn formation_survives_save_and_restart() {
+        let mut game = Game::default();
+        game.formation_toggle(2);
+        game.formation_toggle(0);
+        assert!(game.formation_confirm());
+        let saved = serde_json::to_string(&game.snapshot()).unwrap();
+        let mut restored = Game::default();
+        restored.restore_game(&saved).unwrap();
+        assert!(restored.formation.is_none());
+        restored.restart();
+        assert_eq!(restored.formation.as_ref().unwrap(), &[5, 1, 0]);
+        assert!(restored.formation_confirm());
+    }
+
+    #[test]
+    fn later_stages_unlock_more_slots_and_first_stage_recruitment_is_capped() {
+        let mut game = Game::default();
+        assert!(game.formation_confirm());
+        game.funds[0] = 9999;
+        game.food[0] = 9999;
+        assert!(!game.order_at(0, game.data.starting_barracks[0], 0));
+        assert!(!game.order_at(0, game.data.starting_barracks[0], 6));
+        let next = Game::for_scenario(1);
+        assert_eq!(next.formation_limit(), 4);
+        assert!(next.formation_available().contains(&6));
+        assert_eq!(Game::for_scenario(2).formation_limit(), 5);
+    }
+}
+
 impl Game {
+    pub fn formation_limit(&self) -> usize {
+        formation_rules().limits[self.scenario]
+    }
+
+    pub fn formation_available(&self) -> Vec<usize> {
+        formation_rules().available[self.scenario].clone()
+    }
+
+    pub fn formation_leader(&self) -> usize {
+        formation_rules().leader
+    }
+
+    pub fn formation_progress(&self, kind: usize) -> Progress {
+        self.roster[0][kind]
+    }
+
+    pub fn formation_toggle(&mut self, kind: usize) {
+        if kind == self.formation_leader() || !self.formation_available().contains(&kind) {
+            return;
+        }
+        let limit = self.formation_limit();
+        if let Some(selected) = &mut self.formation {
+            if let Some(index) = selected.iter().position(|&id| id == kind) {
+                selected.remove(index);
+            } else if selected.len() < limit {
+                selected.push(kind);
+            }
+        }
+    }
+
+    pub fn formation_confirm(&mut self) -> bool {
+        let Some(selected) = self.formation.clone() else {
+            return false;
+        };
+        let available = self.formation_available();
+        if selected.first() != Some(&self.formation_leader())
+            || selected.len() > self.formation_limit()
+            || selected.iter().any(|id| !available.contains(id))
+            || selected
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != selected.len()
+        {
+            return false;
+        }
+        let base = self.data.bases[0];
+        let mut spots: Vec<_> = (0..self.owner.len())
+            .filter(|&pos| {
+                pos != base
+                    && !self.data.water.contains(&pos)
+                    && !self
+                        .units
+                        .iter()
+                        .any(|u| u.pos == pos && (u.side != 0 || u.kind == 3))
+            })
+            .collect();
+        spots.sort_by_key(|&pos| (self.distance(base, pos), pos));
+        if spots.len() < selected.len() {
+            return false;
+        }
+        self.units.retain(|u| u.side != 0 || u.kind == 3);
+        for (&kind, &pos) in selected.iter().zip(&spots) {
+            self.spawn(0, pos, kind, false);
+        }
+        self.entry_formation = selected;
+        self.formation = None;
+        self.selected = None;
+        self.cursor = self
+            .units
+            .iter()
+            .find(|u| u.side == 0 && u.kind == self.formation_leader())
+            .map_or(base, |u| u.pos);
+        self.message = "出戰編隊已確認".into();
+        true
+    }
+
     pub fn for_scenario(scenario: usize) -> Self {
         let data: Map = serde_json::from_str(&crate::campaign::map_data(scenario))
             .expect("Invalid assets/frontier.json");
@@ -315,6 +472,16 @@ impl Game {
             .all(|&pos| pos < size));
         assert!(data.units.len() >= 5);
         let roster_size = data.units.len();
+        let formation = formation_rules();
+        assert_eq!(formation.limits.len(), crate::campaign::scenarios().len());
+        assert_eq!(formation.available.len(), formation.limits.len());
+        assert!(formation
+            .available
+            .iter()
+            .all(|list| list.contains(&formation.leader)
+                && list
+                    .iter()
+                    .all(|&id| id < roster_size && id != 3 && !data.units[id].infantry)));
         assert!(data.forest_defense_percent <= 90);
         assert!(data
             .starting_cities
@@ -371,6 +538,17 @@ impl Game {
             menu_choice: None,
             profile_saved: scenario,
             briefing: true,
+            formation: Some(
+                formation_rules()
+                    .default_order
+                    .iter()
+                    .copied()
+                    .filter(|id| formation_rules().available[scenario].contains(id))
+                    .take(formation_rules().limits[scenario])
+                    .collect(),
+            ),
+            formation_cursor: 0,
+            entry_formation: Vec::new(),
             result_dismissed: false,
             hold: [0; 2],
             losses: [0; 2],
@@ -793,6 +971,22 @@ impl Game {
             }
         }
         next.entry_roster = next.roster[0].clone();
+        if carry {
+            let available = next.formation_available();
+            let mut selected: Vec<_> = self
+                .entry_formation
+                .iter()
+                .copied()
+                .filter(|id| available.contains(id))
+                .take(next.formation_limit())
+                .collect();
+            if !selected.contains(&formation_rules().leader) {
+                selected.insert(0, formation_rules().leader);
+            }
+            if !selected.is_empty() {
+                next.formation = Some(selected);
+            }
+        }
         next.message = format!("進入 {}", crate::campaign::scenarios()[scenario].name);
         *self = next;
     }
@@ -815,7 +1009,11 @@ impl Game {
             *record = None;
         }
         let entry = self.entry_roster.clone();
+        let formation = self.entry_formation.clone();
         self.start_scenario(self.scenario, false);
+        if !formation.is_empty() {
+            self.formation = Some(formation);
+        }
         self.run_records = records;
         self.roster[0] = entry.clone();
         self.entry_roster = entry;
@@ -845,6 +1043,7 @@ impl Game {
             decision_queue: self.decision_queue.clone(),
             run_records: self.run_records.clone(),
             entry_roster: self.entry_roster.clone(),
+            entry_formation: self.entry_formation.clone(),
             battle_items: self.battle_items,
             units: self.units.clone(),
             owner: self.owner.clone(),
@@ -913,6 +1112,20 @@ impl Game {
             return Ok(());
         }
         let scenario = &crate::campaign::scenarios()[self.scenario];
+        if !s.entry_formation.is_empty()
+            && (s.entry_formation.first() != Some(&self.formation_leader())
+                || s.entry_formation.len() > self.formation_limit()
+                || s.entry_formation
+                    .iter()
+                    .any(|id| !self.formation_available().contains(id))
+                || s.entry_formation
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    != s.entry_formation.len())
+        {
+            return Err("出戰編隊資料無效".into());
+        }
         if s.run_records.is_empty() {
             s.run_records = vec![None; crate::campaign::scenarios().len()];
         }
@@ -1034,6 +1247,8 @@ impl Game {
         self.decision_selection = None;
         self.run_records = s.run_records;
         self.entry_roster = s.entry_roster;
+        self.entry_formation = s.entry_formation;
+        self.formation = None;
         self.review_open = false;
         self.review_index = 0;
         self.journal_open = false;
@@ -2057,6 +2272,31 @@ impl Game {
         let Some(model) = self.data.units.get(kind) else {
             return false;
         };
+        if side == 0 && kind != 3 && !model.infantry {
+            if !self.formation_available().contains(&kind) {
+                self.message = "此武將尚未解鎖".into();
+                return false;
+            }
+            let deployed = self
+                .units
+                .iter()
+                .filter(|u| u.side == 0 && u.kind != 3 && !self.data.units[u.kind].infantry)
+                .count();
+            let queued = self
+                .queue
+                .iter()
+                .filter(|o| o.side == 0 && o.kind != 3 && !self.data.units[o.kind].infantry)
+                .count();
+            let resting = self.rest_until[0]
+                .iter()
+                .enumerate()
+                .filter(|&(id, &turn)| turn > 0 && id != 3 && !self.data.units[id].infantry)
+                .count();
+            if deployed + queued + resting >= self.formation_limit() {
+                self.message = "本關武將名額已滿".into();
+                return false;
+            }
+        }
         if self.rest_until[side][kind] > 0 {
             if side == 0 {
                 self.message = "武將正在休養，完成後返回主城".into();
