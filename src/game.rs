@@ -245,6 +245,7 @@ pub struct MapFire {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MapCommand {
     Move,
+    Capture,
     Attack,
     Duel,
     Tactics,
@@ -1563,6 +1564,9 @@ impl Game {
         if self.preview_origin.is_none() {
             options.push(MapCommand::Move);
         }
+        if self.can_capture_at(id) {
+            options.push(MapCommand::Capture);
+        }
         if self.has_adjacent_enemy(id) {
             options.push(MapCommand::Attack);
             options.push(MapCommand::Duel);
@@ -1663,7 +1667,9 @@ impl Game {
 
     fn finish_map_command(&mut self) {
         if let Some((_, _, pos)) = self.preview_origin.take() {
-            self.capture(0, pos);
+            if self.data.bases.contains(&pos) {
+                self.capture(0, pos);
+            }
         }
         self.command_mode = None;
         self.command_index = 0;
@@ -1682,6 +1688,21 @@ impl Game {
         self.command_index = 0;
         match command {
             MapCommand::Move => self.command_mode = Some(CommandMode::Move),
+            MapCommand::Capture => {
+                if self.can_capture_at(id) {
+                    let side = self.units[id].side;
+                    let pos = self.units[id].pos;
+                    self.capture(side, pos);
+                    self.units[id].moved = true;
+                    self.finish_map_command();
+                    self.message = if side == 0 {
+                        "蜀軍已佔領據點"
+                    } else {
+                        "魏軍已佔領據點"
+                    }
+                    .into();
+                }
+            }
             MapCommand::Attack => self.command_mode = Some(CommandMode::Attack),
             MapCommand::Duel => self.command_mode = Some(CommandMode::Duel),
             MapCommand::Tactics => {
@@ -1699,6 +1720,20 @@ impl Game {
                 self.message = "部隊待機".into();
             }
         }
+    }
+
+    fn can_capture_at(&self, id: usize) -> bool {
+        self.units.get(id).is_some_and(|u| {
+            !u.moved
+                && u.kind != 3
+                && (self.data.cities.contains(&u.pos) || self.data.barracks.contains(&u.pos))
+                && self.owner[u.pos] != Some(u.side)
+                && !self
+                    .units
+                    .iter()
+                    .enumerate()
+                    .any(|(other, v)| other != id && v.pos == u.pos)
+        })
     }
 
     pub fn command_cancel(&mut self) {
@@ -2708,6 +2743,66 @@ mod tests {
         select_map_command(&mut game, MapCommand::Wait);
         assert!(game.units[1].moved);
         assert_eq!(game.units[1].pos, dest);
+    }
+
+    #[test]
+    fn city_and_barracks_require_capture_and_change_owner() {
+        for barracks in [false, true] {
+            for previous_owner in [None, Some(1)] {
+                let mut game = Game::default();
+                let sites = if barracks {
+                    &game.data.barracks
+                } else {
+                    &game.data.cities
+                };
+                let site = *sites.iter().find(|&&p| game.owner[p].is_none()).unwrap();
+                game.owner[site] = previous_owner;
+                let start = game
+                    .neighbors(site)
+                    .find(|&p| !game.units.iter().any(|u| u.pos == p))
+                    .unwrap();
+                game.units[1].pos = start;
+                game.focus_confirm(start);
+                select_map_command(&mut game, MapCommand::Move);
+                game.focus_confirm(site);
+                assert_eq!(game.owner[site], previous_owner);
+                assert!(game.map_commands().contains(&MapCommand::Capture));
+                select_map_command(&mut game, MapCommand::Capture);
+                assert_eq!(game.owner[site], Some(0));
+                assert!(game.units[1].moved);
+                assert!(game.command_mode.is_none());
+                game.units[1].moved = false;
+                game.focus_confirm(site);
+                assert!(!game.map_commands().contains(&MapCommand::Capture));
+                if barracks {
+                    assert_eq!(game.selected_barracks, Some(site));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn waiting_on_neutral_site_does_not_capture_it() {
+        let mut game = Game::default();
+        let site = *game
+            .data
+            .cities
+            .iter()
+            .find(|&&p| game.owner[p].is_none())
+            .unwrap();
+        let start = game
+            .neighbors(site)
+            .find(|&p| !game.units.iter().any(|u| u.pos == p))
+            .unwrap();
+        game.units[1].pos = start;
+        game.focus_confirm(start);
+        select_map_command(&mut game, MapCommand::Move);
+        game.focus_confirm(site);
+        select_map_command(&mut game, MapCommand::Wait);
+        assert_eq!(game.owner[site], None);
+        game.units[1].moved = false;
+        game.focus_confirm(site);
+        assert!(game.map_commands().contains(&MapCommand::Capture));
     }
 
     #[test]

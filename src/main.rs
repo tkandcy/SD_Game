@@ -128,6 +128,7 @@ fn board_position(game: &Game, p: Vec2) -> Option<usize> {
 fn command_label(command: MapCommand) -> &'static str {
     match command {
         MapCommand::Move => "移動",
+        MapCommand::Capture => "佔領",
         MapCommand::Attack => "普通攻擊",
         MapCommand::Duel => "單挑",
         MapCommand::Tactics => "計謀",
