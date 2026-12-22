@@ -272,11 +272,22 @@ fn input(
             pos.y * 720. / window.height(),
         )
     });
-    if pointer.is_some_and(|pos| (752. ..888.).contains(&pos.x) && (68. ..100.).contains(&pos.y)) {
+    let mute_y = if game.skirmish.is_some() {
+        18. ..48.
+    } else {
+        68. ..100.
+    };
+    if pointer.is_some_and(|pos| (752. ..888.).contains(&pos.x) && mute_y.contains(&pos.y)) {
         audio.muted = !audio.muted;
         return;
     }
     if let Some(s) = &game.skirmish {
+        if s.playing() {
+            if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::KeyB) {
+                game.stop_auto_battle();
+            }
+            return;
+        }
         if s.finished {
             if keys.just_pressed(KeyCode::Enter)
                 || keys.just_pressed(KeyCode::Space)
@@ -290,6 +301,17 @@ fn input(
         if keys.just_pressed(KeyCode::Escape) {
             game.battle_back();
             return;
+        }
+        for (key, step) in [
+            (KeyCode::ArrowLeft, -1),
+            (KeyCode::ArrowRight, 1),
+            (KeyCode::ArrowUp, -2),
+            (KeyCode::ArrowDown, 2),
+        ] {
+            if keys.just_pressed(key) {
+                game.battle_navigate(step);
+                return;
+            }
         }
         for (i, key) in [
             KeyCode::Digit1,
@@ -308,16 +330,20 @@ fn input(
             }
         }
         if keys.just_pressed(KeyCode::Enter) {
-            let index = match s.menu {
-                BattleMenu::Target(action) => {
-                    game.battle_targets(action).first().copied().unwrap_or(0)
-                }
-                _ => 0,
+            let choices = game.battle_choices();
+            let index = if choices.contains(&s.cursor) {
+                s.cursor
+            } else {
+                choices.first().copied().unwrap_or(0)
             };
             game.battle_pick(index);
             return;
         }
         if let Some(p) = pointer {
+            if matches!(s.menu, BattleMenu::Inspect(_, _)) && (590. ..640.).contains(&p.y) {
+                game.battle_pick(if p.x < 625. { 0 } else { 1 });
+                return;
+            }
             if (70. ..890.).contains(&p.x) && (70. ..465.).contains(&p.y) {
                 let slot = ((p.y - 70.) / 79.) as usize;
                 match s.menu {
@@ -325,6 +351,7 @@ fn input(
                         game.battle_pick(slot)
                     }
                     BattleMenu::General if p.x < 480. => game.battle_pick(slot),
+                    BattleMenu::Enemy if p.x >= 480. => game.battle_pick(slot),
                     BattleMenu::Main if p.x < 480. => {
                         game.battle_pick(3);
                         game.battle_pick(slot);
@@ -669,6 +696,9 @@ fn input(
 }
 
 fn map_animation(mut game: ResMut<Game>, time: Res<Time<Fixed>>) {
+    if game.skirmish.as_ref().is_some_and(|s| s.playing()) {
+        game.tick_skirmish(time.delta_secs());
+    }
     if game.arena.is_none() && game.is_walking() {
         game.animate_map(time.delta_secs());
     }
@@ -796,15 +826,27 @@ fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
     );
     label(commands, "蜀軍".into(), 395., 22., 18.);
     label(commands, "魏軍".into(), 705., 22., 18.);
+    let event = s.current_event();
+    let phase = (s.playback_time / Skirmish::EVENT_SECONDS).fract();
     for side in 0..2 {
         for (slot, &id) in s.teams[side].iter().enumerate() {
             let u = &game.units[id];
             let stats = game.attributes(side, u.kind, u.progress.level);
             let y = 70. + slot as f32 * 79.;
-            let alive = u.hp > 0 && u.soldiers > 0;
-            let active = side == 0 && slot == s.active && !s.finished;
+            let soldiers = s.visible_soldiers(id, u.soldiers);
+            let alive = soldiers > 0 && (s.playing() || u.hp > 0);
+            let active = side == 0 && slot == s.active && !s.finished && !s.playing();
+            let targeted = !s.playing()
+                && !s.finished
+                && slot == s.cursor
+                && match s.menu {
+                    BattleMenu::Target(action) => side == if action.friendly() { 0 } else { 1 },
+                    BattleMenu::Enemy => side == 1,
+                    BattleMenu::General => side == 0,
+                    _ => false,
+                };
             let x = if side == 0 { 72. } else { 515. };
-            if active {
+            if active || targeted {
                 panel(commands, x, y, 373., 73., "#263d43");
             }
             let name_x = if side == 0 { 80. } else { 700. };
@@ -827,7 +869,7 @@ fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
             label(
                 commands,
                 if alive {
-                    format!("{}", u.soldiers)
+                    format!("{}", soldiers)
                 } else {
                     "敗退".into()
                 },
@@ -835,25 +877,44 @@ fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
                 y + 32.,
                 16.,
             );
-            let sprite_x = if side == 0 { 202. } else { 530. };
+            let mut sprite_x = if side == 0 { 202. } else { 530. };
+            let mut frame = 0;
+            let mut tint = if alive {
+                Color::WHITE
+            } else {
+                Color::srgb(0.35, 0.35, 0.35)
+            };
+            if let Some(e) = event {
+                if e.actor == id && !e.action.friendly() {
+                    let lunge =
+                        ((phase - 0.15) / 0.35).clamp(0., 1.) * ((1. - phase) / 0.35).clamp(0., 1.);
+                    sprite_x += if side == 0 {
+                        145. * lunge
+                    } else {
+                        -145. * lunge
+                    };
+                    frame = if phase < 0.25 { 3 } else { 4 };
+                }
+                if e.target == id && !e.action.friendly() && (0.45..0.75).contains(&phase) {
+                    frame = 5;
+                    tint = Color::srgb(1., 0.65, 0.5);
+                    sprite_x += if side == 0 { -8. } else { 8. };
+                }
+            }
             character(
                 commands,
                 assets,
                 &game.data.animations[side][u.kind],
-                0,
+                frame,
                 side == 1,
                 sprite_x,
                 y + 1.,
                 70.,
-                if alive {
-                    Color::WHITE
-                } else {
-                    Color::srgb(0.35, 0.35, 0.35)
-                },
+                tint,
             );
             let bar_x = if side == 0 { 275. } else { 700. };
             panel(commands, bar_x, y + 43., 180., 13., "#344345");
-            let ratio = (u.soldiers as f32 / stats.capacity.max(1) as f32).clamp(0., 1.);
+            let ratio = (soldiers as f32 / stats.capacity.max(1) as f32).clamp(0., 1.);
             if ratio > 0. {
                 panel(commands, bar_x, y + 43., 180. * ratio, 13., "#56c83f");
             }
@@ -869,14 +930,43 @@ fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
             }
         }
     }
+    if let Some(e) = event {
+        if (0.4..0.75).contains(&phase) {
+            let side = game.units[e.target].side;
+            let slot = s.teams[side]
+                .iter()
+                .position(|&id| id == e.target)
+                .unwrap_or(0);
+            let center = Vec2::new(
+                if side == 0 { 240. } else { 565. },
+                105. + slot as f32 * 79.,
+            );
+            for i in 0..8 {
+                let p = center
+                    + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 8.) * (14. + phase * 22.);
+                effect(commands, p.x, p.y, 6., 4., "#ffdc88");
+            }
+        }
+    }
+    if s.auto_battle && s.playing() {
+        label(commands, "[Esc] 本輪後停止自動攻擊".into(), 365., 665., 14.);
+    }
     panel(commands, 70., 488., 235., 173., "#e3dfd1");
-    let active = &game.units[s.teams[0][s.active]];
-    battle_portrait(commands, assets, &game.data.animations[0][active.kind]);
+    let (portrait_side, portrait_slot) = match s.menu {
+        BattleMenu::Inspect(side, slot) => (side, slot),
+        _ => (0, s.active),
+    };
+    let active = &game.units[s.teams[portrait_side][portrait_slot]];
+    battle_portrait(
+        commands,
+        assets,
+        &game.data.animations[portrait_side][active.kind],
+    );
     label(
         commands,
         format!(
             "{}　體力 {}　MP {}",
-            game.character_name(0, active.kind),
+            game.character_name(portrait_side, active.kind),
             active.hp,
             active.mp
         ),
@@ -886,7 +976,9 @@ fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
     );
     panel(commands, 348., 488., 544., 174., "#e0e0d9");
     panel(commands, 351., 491., 538., 168., "#101316");
-    let options: Vec<String> = if s.finished {
+    let options: Vec<String> = if event.is_some() {
+        Vec::new()
+    } else if s.finished {
         vec![
             if s.retreated {
                 "已撤退".into()
@@ -905,10 +997,23 @@ fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
                 .map(String::from)
                 .to_vec(),
             BattleMenu::Strategy => ["火計", "治療", "防禦"].map(String::from).to_vec(),
-            BattleMenu::General => s.teams[0]
+            BattleMenu::General => {
+                let mut names: Vec<_> = (0..5)
+                    .map(|i| {
+                        s.teams[0]
+                            .get(i)
+                            .map(|&id| game.character_name(0, game.units[id].kind).to_string())
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                names.push("查看敵軍".into());
+                names
+            }
+            BattleMenu::Enemy => s.teams[1]
                 .iter()
-                .map(|&id| game.character_name(0, game.units[id].kind).to_string())
+                .map(|&id| game.character_name(1, game.units[id].kind).to_string())
                 .collect(),
+            BattleMenu::Inspect(_, _) => Vec::new(),
             BattleMenu::Item => vec![format!("傷藥 ×{}", game.battle_items[0])],
             BattleMenu::Target(action) => {
                 let side = if action.friendly() { 0 } else { 1 };
@@ -919,15 +1024,64 @@ fn draw_skirmish(commands: &mut Commands, game: &Game, assets: &AssetServer) {
             }
         }
     };
+    if let Some(e) = event {
+        label(commands, format!("第 {} 回合", e.round), 365., 504., 20.);
+        label(commands, e.message.clone(), 365., 547., 19.);
+    }
     for (i, text) in options.into_iter().enumerate() {
+        if text.is_empty() {
+            continue;
+        }
         let x = 365. + (i % 2) as f32 * 265.;
         let y = 498. + (i / 2) as f32 * 52.;
+        if !s.playing() && !s.finished && i == s.cursor {
+            panel(commands, x - 5., y + 3., 250., 43., "#263d43");
+        }
         label(commands, format!("[{}] {}", i + 1, text), x, y + 9., 20.);
     }
-    if !s.finished && s.menu != BattleMenu::Main {
+    if let BattleMenu::Inspect(side, slot) = s.menu {
+        let u = &game.units[s.teams[side][slot]];
+        let a = game.attributes(side, u.kind, u.progress.level);
+        label(
+            commands,
+            format!(
+                "{}　LV {}",
+                game.character_name(side, u.kind),
+                u.progress.level
+            ),
+            365.,
+            498.,
+            20.,
+        );
+        label(
+            commands,
+            format!(
+                "武力 {}　智力 {}　攻擊 {}　防禦 {}",
+                a.martial, a.intelligence, a.attack, a.defense
+            ),
+            365.,
+            531.,
+            17.,
+        );
+        label(
+            commands,
+            format!(
+                "兵力 {}／{}　體力 {}　MP {}",
+                u.soldiers, a.capacity, u.hp, u.mp
+            ),
+            365.,
+            560.,
+            17.,
+        );
+        if side == 0 {
+            label(commands, "[1] 設為下令武將".into(), 365., 600., 18.);
+        }
+        label(commands, "[2] 返回".into(), 630., 600., 18.);
+    }
+    if !s.playing() && !s.finished && s.menu != BattleMenu::Main {
         label(commands, "[Esc] 返回".into(), 365., 665., 14.);
     }
-    if let Some(line) = s.log.last() {
+    if let Some(line) = s.log.last().filter(|_| !s.playing()) {
         label(commands, line.clone(), 350., 688., 14.);
     }
 }
@@ -1369,7 +1523,13 @@ fn draw(
     } else {
         "[Q] 音效已開"
     };
-    label(&mut commands, mute_label.into(), 755., 72., 16.);
+    label(
+        &mut commands,
+        mute_label.into(),
+        755.,
+        if game.skirmish.is_some() { 22. } else { 72. },
+        16.,
+    );
     if game.skirmish.is_some() {
         draw_skirmish(&mut commands, &game, &assets);
         return;
@@ -2314,7 +2474,41 @@ fn sound_effects(
     audio: Res<AudioOptions>,
     assets: Res<AssetServer>,
     mut previous: Local<[u64; 4]>,
+    mut battle_sound: Local<(Option<usize>, bool)>,
 ) {
+    if let Some(s) = &game.skirmish {
+        if let Some(event) = s.current_event() {
+            let index = s.event_index();
+            let hit = s.playback_time % Skirmish::EVENT_SECONDS >= 0.4;
+            if battle_sound.0 != Some(index) {
+                *battle_sound = (Some(index), false);
+                if !audio.muted && !event.action.friendly() {
+                    let path = if event.action.name() == "火計" {
+                        "audio/shot.wav"
+                    } else {
+                        "audio/slash.wav"
+                    };
+                    commands.spawn((
+                        AudioPlayer::new(assets.load(path)),
+                        PlaybackSettings::DESPAWN,
+                    ));
+                }
+            }
+            if hit && !battle_sound.1 {
+                battle_sound.1 = true;
+                if !audio.muted && !event.action.friendly() {
+                    commands.spawn((
+                        AudioPlayer::new(assets.load("audio/hit.wav")),
+                        PlaybackSettings::DESPAWN,
+                    ));
+                }
+            }
+        } else {
+            *battle_sound = (None, false);
+        }
+    } else {
+        *battle_sound = (None, false);
+    }
     if let Some(arena) = &game.arena {
         if !audio.muted {
             for (index, path) in [

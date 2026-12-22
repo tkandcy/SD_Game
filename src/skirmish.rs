@@ -70,6 +70,58 @@ mod party_tests {
         game.close_skirmish();
         assert_eq!(game.units[1].pos, pos);
     }
+
+    #[test]
+    fn playback_shows_previous_counts_until_impact_and_auto_can_stop() {
+        let mut game = Game::default();
+        let before = game.units[3].soldiers;
+        game.start_skirmish(1, 3);
+        game.battle_pick(1);
+        let s = game.skirmish.as_ref().unwrap();
+        assert!(s.playing() && s.auto_battle);
+        assert_eq!(s.visible_soldiers(3, game.units[3].soldiers), before);
+        game.stop_auto_battle();
+        game.tick_skirmish(10.);
+        let s = game.skirmish.as_ref().unwrap();
+        assert!(!s.playing() && !s.auto_battle);
+        assert_eq!(s.round, 2);
+    }
+
+    #[test]
+    fn auto_attack_continues_after_playback() {
+        let mut game = Game::default();
+        game.start_skirmish(1, 3);
+        game.battle_pick(1);
+        game.tick_skirmish(10.);
+        let s = game.skirmish.as_ref().unwrap();
+        assert!(s.playing());
+        assert_eq!(s.round, 3);
+    }
+
+    #[test]
+    fn inspection_can_select_an_ally_and_return_from_enemy_details() {
+        let mut game = Game::default();
+        game.start_skirmish(1, 3);
+        game.battle_pick(3);
+        game.battle_pick(5);
+        game.battle_pick(0);
+        assert!(matches!(
+            game.skirmish.as_ref().unwrap().menu,
+            BattleMenu::Inspect(1, 0)
+        ));
+        game.battle_back();
+        assert!(matches!(
+            game.skirmish.as_ref().unwrap().menu,
+            BattleMenu::Enemy
+        ));
+        game.battle_back();
+        game.battle_pick(0);
+        game.battle_pick(0);
+        assert!(matches!(
+            game.skirmish.as_ref().unwrap().menu,
+            BattleMenu::Main
+        ));
+    }
 }
 
 fn rules() -> &'static Ruleset {
@@ -115,6 +167,8 @@ pub enum BattleMenu {
     Main,
     Strategy,
     General,
+    Enemy,
+    Inspect(usize, usize),
     Item,
     Target(SkirmishAction),
 }
@@ -137,7 +191,44 @@ pub struct Skirmish {
     pub retreated: bool,
     pub menu: BattleMenu,
     pub active: usize,
+    pub cursor: usize,
+    pub playback: Vec<BattleEvent>,
+    pub playback_time: f32,
+    pub auto_battle: bool,
     orders: Vec<Option<Order>>,
+}
+
+#[derive(Clone)]
+pub struct BattleEvent {
+    pub actor: usize,
+    pub target: usize,
+    pub action: SkirmishAction,
+    pub before: u32,
+    pub message: String,
+    pub round: u32,
+}
+
+impl Skirmish {
+    pub const EVENT_SECONDS: f32 = 0.8;
+    pub fn playing(&self) -> bool {
+        !self.playback.is_empty()
+    }
+    pub fn event_index(&self) -> usize {
+        (self.playback_time / Self::EVENT_SECONDS) as usize
+    }
+    pub fn current_event(&self) -> Option<&BattleEvent> {
+        self.playback.get(self.event_index())
+    }
+    pub fn visible_soldiers(&self, id: usize, final_count: u32) -> u32 {
+        let mut count = final_count;
+        for (index, event) in self.playback.iter().enumerate().rev() {
+            let hit_time = index as f32 * Self::EVENT_SECONDS + 0.4;
+            if event.target == id && self.playback_time < hit_time {
+                count = event.before;
+            }
+        }
+        count
+    }
 }
 
 impl Game {
@@ -190,6 +281,10 @@ impl Game {
             retreated: false,
             menu: BattleMenu::Main,
             active: 0,
+            cursor: 0,
+            playback: Vec::new(),
+            playback_time: 0.,
+            auto_battle: false,
             orders: vec![None; count],
         });
         self.selected = None;
@@ -238,14 +333,48 @@ impl Game {
 
     pub fn battle_back(&mut self) {
         if let Some(s) = &mut self.skirmish {
+            s.cursor = 0;
             s.menu = match s.menu {
                 BattleMenu::Target(SkirmishAction::Fire | SkirmishAction::Heal) => {
                     BattleMenu::Strategy
                 }
                 BattleMenu::Target(SkirmishAction::Item) => BattleMenu::Item,
+                BattleMenu::Enemy => BattleMenu::General,
+                BattleMenu::Inspect(0, _) => BattleMenu::General,
+                BattleMenu::Inspect(_, _) => BattleMenu::Enemy,
                 _ => BattleMenu::Main,
             };
         }
+    }
+
+    pub fn battle_choices(&self) -> Vec<usize> {
+        let Some(s) = &self.skirmish else {
+            return Vec::new();
+        };
+        match s.menu {
+            BattleMenu::Main => (0..6).collect(),
+            BattleMenu::Strategy => (0..3).collect(),
+            BattleMenu::General => {
+                let mut choices = self.battle_targets(SkirmishAction::Heal);
+                choices.push(5);
+                choices
+            }
+            BattleMenu::Enemy => self.battle_targets(SkirmishAction::Attack),
+            BattleMenu::Inspect(0, _) => vec![0, 1],
+            BattleMenu::Inspect(_, _) => vec![1],
+            BattleMenu::Item => vec![0],
+            BattleMenu::Target(action) => self.battle_targets(action),
+        }
+    }
+
+    pub fn battle_navigate(&mut self, step: i32) {
+        let choices = self.battle_choices();
+        if choices.is_empty() {
+            return;
+        }
+        let s = self.skirmish.as_mut().unwrap();
+        let current = choices.iter().position(|&i| i == s.cursor).unwrap_or(0);
+        s.cursor = choices[(current as i32 + step).rem_euclid(choices.len() as i32) as usize];
     }
 
     pub fn battle_pick(&mut self, index: usize) {
@@ -256,6 +385,8 @@ impl Game {
             return;
         }
         let menu = s.menu;
+        self.skirmish.as_mut().unwrap().cursor = 0;
+        let s = self.skirmish.as_ref().unwrap();
         match menu {
             BattleMenu::Main => match index {
                 0 => self.battle_target_menu(SkirmishAction::Attack),
@@ -265,6 +396,7 @@ impl Game {
                         return;
                     };
                     if let Some(s) = &mut self.skirmish {
+                        s.auto_battle = true;
                         for (i, order) in s.orders.iter_mut().enumerate() {
                             let u = &self.units[s.teams[0][i]];
                             if u.hp > 0 && u.soldiers > 0 {
@@ -295,10 +427,25 @@ impl Game {
                 _ => {}
             },
             BattleMenu::General => {
-                if s.teams[0].get(index).is_some_and(|&id| self.alive(id)) {
+                if index == 5 {
+                    self.skirmish.as_mut().unwrap().menu = BattleMenu::Enemy;
+                } else if s.teams[0].get(index).is_some_and(|&id| self.alive(id)) {
                     let s = self.skirmish.as_mut().unwrap();
-                    s.active = index;
+                    s.menu = BattleMenu::Inspect(0, index);
+                }
+            }
+            BattleMenu::Enemy => {
+                if s.teams[1].get(index).is_some_and(|&id| self.alive(id)) {
+                    self.skirmish.as_mut().unwrap().menu = BattleMenu::Inspect(1, index);
+                }
+            }
+            BattleMenu::Inspect(side, slot) => {
+                if side == 0 && index == 0 {
+                    let s = self.skirmish.as_mut().unwrap();
+                    s.active = slot;
                     s.menu = BattleMenu::Main;
+                } else if index == 1 {
+                    self.battle_back();
                 }
             }
             BattleMenu::Item => {
@@ -358,6 +505,32 @@ impl Game {
         Order { action, target }
     }
 
+    pub fn tick_skirmish(&mut self, dt: f32) {
+        let mut repeat = false;
+        if let Some(s) = &mut self.skirmish {
+            if s.playing() {
+                s.playback_time += dt;
+                if s.playback_time >= s.playback.len() as f32 * Skirmish::EVENT_SECONDS {
+                    s.playback.clear();
+                    s.playback_time = 0.;
+                    repeat = s.auto_battle && !s.finished;
+                    if s.finished {
+                        s.auto_battle = false;
+                    }
+                }
+            }
+        }
+        if repeat {
+            self.battle_pick(1);
+        }
+    }
+
+    pub fn stop_auto_battle(&mut self) {
+        if let Some(s) = &mut self.skirmish {
+            s.auto_battle = false;
+        }
+    }
+
     fn party_strike(
         &mut self,
         s: &mut Skirmish,
@@ -365,6 +538,7 @@ impl Game {
         slot: usize,
         order: Order,
         guards: &[Vec<bool>; 2],
+        events: &mut Vec<BattleEvent>,
     ) {
         let a = s.teams[side][slot];
         if !self.alive(a) {
@@ -386,6 +560,8 @@ impl Game {
             return;
         };
         let b = s.teams[target_side][target];
+        let before = self.units[b].soldiers;
+        let log_start = s.log.len();
         let name = self.character_name(side, self.units[a].kind).to_string();
         let action = order.action;
         if self.units[a].mp < action.cost()
@@ -436,6 +612,14 @@ impl Game {
                     self.rng = self.rng.wrapping_mul(1664525).wrapping_add(1013904223);
                     if self.rng % 100 >= chance as u32 {
                         s.log.push(format!("{name} 火計失敗"));
+                        events.push(BattleEvent {
+                            actor: a,
+                            target: b,
+                            action,
+                            before,
+                            message: s.log.last().cloned().unwrap_or_default(),
+                            round: s.round,
+                        });
                         return;
                     }
                     (self.units[b].soldiers / 5).max(1)
@@ -464,6 +648,16 @@ impl Game {
                 ));
             }
         }
+        if s.log.len() > log_start {
+            events.push(BattleEvent {
+                actor: a,
+                target: b,
+                action,
+                before,
+                message: s.log.last().cloned().unwrap_or_default(),
+                round: s.round,
+            });
+        }
     }
 
     fn resolve_battle_round(&mut self) {
@@ -475,6 +669,7 @@ impl Game {
             .map(|&id| self.cpu_order(&s, id))
             .collect();
         let mut orders = [s.orders.clone(), cpu.into_iter().map(Some).collect()];
+        let mut events = Vec::new();
         let guards: [Vec<bool>; 2] = std::array::from_fn(|side| {
             orders[side]
                 .iter()
@@ -487,7 +682,7 @@ impl Game {
                     break;
                 }
                 if let Some(order) = orders[side][slot].take() {
-                    self.party_strike(&mut s, side, slot, order, &guards);
+                    self.party_strike(&mut s, side, slot, order, &guards, &mut events);
                 }
             }
         }
@@ -510,6 +705,8 @@ impl Game {
                 .unwrap_or(0);
             s.menu = BattleMenu::Main;
         }
+        s.playback = events;
+        s.playback_time = 0.;
         self.skirmish = Some(s);
     }
 
