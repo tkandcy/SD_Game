@@ -323,3 +323,14 @@
 - 下一步以實際對局核對佔領後的地圖標籤及招募流程。
 
 - Windows Release 編譯成功。產物為 target/release/starfront.exe。
+
+### 已行動部隊灰色顯示
+
+- 大地圖部隊完成行動後顯示灰階人物及灰色姓名底框，姓名維持白色。
+- 行軍期間維持原色，抵達後依行動狀態顯示。己方回合開始重設行動狀態後恢復原色。
+- 已集結而本回合不能行動或受混亂限制的部隊亦顯示灰色。戰鬥角色仍使用原色。
+- 灰階待機圖位於 assets/art/animations/gray，可由 scripts/build_grayscale_sprites.py 重建。
+- 98 項測試、Windows 開發版建置及灰階圖檔讀取驗證通過。實際地圖觀感待人工驗收。
+- 下一步以 Windows 或網頁對局確認回合切換時的顏色。
+
+- Windows Release 編譯成功。

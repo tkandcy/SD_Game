@@ -42,6 +42,13 @@ fn load_art(
         "art/powder-barrel.png".to_string(),
     ];
     paths.extend(game.data.animations.iter().flatten().cloned());
+    paths.extend(
+        game.data
+            .animations
+            .iter()
+            .flatten()
+            .map(|path| gray_sprite_path(path)),
+    );
     commands.insert_resource(ArtHandles {
         _images: paths.into_iter().map(|path| assets.load(path)).collect(),
         _audio: [
@@ -55,6 +62,13 @@ fn load_art(
         .collect(),
     });
     commands.spawn(Camera2d);
+}
+
+fn gray_sprite_path(path: &str) -> String {
+    format!(
+        "art/animations/gray/{}",
+        path.rsplit('/').next().unwrap_or(path)
+    )
 }
 
 fn main() {
@@ -1933,10 +1947,19 @@ fn draw(
             .first()
             .map(|next| next.x < unit.visual_pos.x)
             .unwrap_or(unit.side == 1);
+        let gray = unit.moved && unit.route.is_empty();
+        let sprite = &game.data.animations[unit.side][unit.kind];
+        let gray_sprite;
+        let sprite = if gray {
+            gray_sprite = gray_sprite_path(sprite);
+            &gray_sprite
+        } else {
+            sprite
+        };
         let figure = character(
             &mut commands,
             &assets,
-            &game.data.animations[unit.side][unit.kind],
+            sprite,
             frame,
             flip,
             x + 3.,
@@ -1951,7 +1974,13 @@ fn draw(
             y + 47.,
             64.,
             11.,
-            if unit.side == 0 { "#163d2c" } else { "#193348" },
+            if gray {
+                "#41464a"
+            } else if unit.side == 0 {
+                "#163d2c"
+            } else {
+                "#193348"
+            },
         );
         commands.entity(badge).insert(GlobalZIndex(12));
         let name_label = label(
